@@ -129,6 +129,33 @@ def _delta_advice(rule, severity, field, delta, reason_de, reason_en, values):
                           f"um {amount} {unit} {word_de}", f"{word_en} by {amount} {unit}")
 
 
+def _kpa_for_deviation(dev_c, step=5.0, lo=10.0, hi=40.0):
+    """kPa-Aenderung fuer eine Temperaturabweichung in Grad Celsius.
+
+    Faustregel: ~0.55 Grad Celsius Temperatur-Aenderung pro kPa Druck-
+    aenderung. Ergebnis wird auf step-kPa-Schritte gerundet und auf
+    lo..hi geklemmt — nie mehr der feste +/-10-kPa-Ein-Klick-Schritt,
+    egal wie weit der Reifen ausserhalb des Zielfensters liegt.
+    """
+    if dev_c is None or dev_c <= 0.0:
+        return int(lo)
+    kpa = dev_c / 0.55
+    kpa = max(lo, min(hi, kpa))
+    return int(round(kpa / step) * step)
+
+
+def _kpa_for_axle_spread(spread_c, step=5.0, lo=10.0, hi=20.0):
+    """kPa-Aenderung fuer eine Achs-Temperatur-Spreizung (Balance-Finding).
+
+    Druck ist hier das sekundaere Hebel (Stabi zuerst); deshalb haertere
+    Klemmung: 10 kPa Grundschritt, max 20 kPa, ~1 Grad Spreizung pro kPa.
+    """
+    if spread_c is None or spread_c <= 0.0:
+        return int(lo)
+    kpa = max(lo, min(hi, spread_c))
+    return int(round(kpa / step) * step)
+
+
 STATE_WORDS = {
     "cold": {"de_word": "erhöhen", "en_word": "raise", "state_de": "Reifen zu kalt",
              "state_en": "tyres too cold"},
@@ -137,9 +164,25 @@ STATE_WORDS = {
 }
 
 
-def _pressure_window_advice(rule, severity, state, tires, axle=None):
+def _pressure_window_advice(rule, severity, state, tires, axle=None, data=None):
     words = STATE_WORDS.get(state, STATE_WORDS["hot"])
     out = []
+    # Abweichung vom Zielfenster messen (rules liefert avg + window im
+    # data-Dict) und die kPa-Menge daraus ableiten statt fix 10 kPa.
+    data = data or {}
+    avg = _num(data.get("avg"))
+    win = data.get("window") or []
+    dev_c = None
+    if avg is not None and len(win) == 2:
+        try:
+            lo_t, hi_t = float(win[0]), float(win[1])
+            if state == "cold":
+                dev_c = lo_t - avg
+            else:
+                dev_c = avg - hi_t
+        except (TypeError, ValueError):
+            dev_c = None
+    kpa = _kpa_for_deviation(dev_c)
     # 1.1.0.1: Fenster-Finding ist achsenspezifisch -> nur diese Achse raten
     if axle == "front":
         fields = ("pressure_front",)
@@ -149,16 +192,16 @@ def _pressure_window_advice(rule, severity, state, tires, axle=None):
         fields = ("pressure_front", "pressure_rear")
     for field in fields:
         current = _num((tires or {}).get(field))
-        delta = +0.1 if state == "cold" else -0.1
+        delta = (kpa / 100.0) if state == "cold" else -(kpa / 100.0)
         if current is not None:
             out.append(_with_value(rule, severity, field, current, current + delta,
-                                   f"{words['de_word']} um 10 kPa", f"{words['en_word']} by 10 kPa",
+                                   f"{words['de_word']} um {kpa:.0f} kPa", f"{words['en_word']} by {kpa:.0f} kPa",
                                    words["state_de"], words["state_en"]))
         else:
             out.append(_item(
                 rule, severity, field, None, None,
-                {"de": f"{_label(field, 'de')} um 10 kPa {words['de_word']} ({words['state_de']}).",
-                 "en": f"{_label(field, 'en')} {words['en_word']} by 10 kPa ({words['state_en']})."}))
+                {"de": f"{_label(field, 'de')} um {kpa:.0f} kPa {words['de_word']} ({words['state_de']}).",
+                 "en": f"{_label(field, 'en')} {words['en_word']} by {kpa:.0f} kPa ({words['state_en']})."}))
     return out
 
 
@@ -280,7 +323,13 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
                          else "Hinterreifen deutlich heißer")
             reason_en = ("front tyres much hotter" if direction == "front_hot"
                          else "rear tyres much hotter")
-            out.append(_delta_advice(rule, sev, field, -0.1, reason_de, reason_en, tires))
+            # Menge aus der gemessenen Achs-Spreizung statt fix 10 kPa
+            spread_c = None
+            front, rear = _num(data.get("front")), _num(data.get("rear"))
+            if front is not None and rear is not None:
+                spread_c = abs(front - rear)
+            kpa = _kpa_for_axle_spread(spread_c)
+            out.append(_delta_advice(rule, sev, field, -(kpa / 100.0), reason_de, reason_en, tires))
         elif rule == "tyre_temp_side":
             hot = data.get("hotter", "left")
             hot_de = "links" if hot == "left" else "rechts"
@@ -292,7 +341,7 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
                                     f"the track loads that side more."}))
         elif rule == "tyre_temp_window":
             out.extend(_pressure_window_advice(rule, sev, data.get("state", "hot"), tires,
-                                               data.get("axle")))
+                                               data.get("axle"), data=data))
         elif rule == "bottoming":
             for field in ("ride_height_front", "ride_height_rear"):
                 out.append(_step_advice(rule, sev, field, +1, "höher", "higher",
