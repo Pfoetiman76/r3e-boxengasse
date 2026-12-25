@@ -1,0 +1,379 @@
+"""R3E Boxengasse — integrierte Setup-Coach-Reiter (r3e_core).
+
+Diese QWidget-Klassen werden von main.py in den Reiter "Setup-Coach"
+eingehaengt (QTabWidget coach_suite_tabs). Sie nutzen die Qt-freien
+Kernmodule des Setup-Coach (Paket r3e_core) und laufen damit in der
+PitBoss-Basis-App. Der externe R3E Setup-Coach bleibt davon unberuehrt.
+
+Unterreiter:
+  Pitstop & Strategie — Live-SHM-Poll + LiveStrategy + Handoff-Anzeige
+                        (externer Coach, falls parallel laufend) + TTS
+  Aufzeichnen         — 44-Spalten-.coachlog (50 Hz)
+  Analyse             — Regel-/Balance-Analyse mit Setup-Vorschlaegen
+  Viewer & 3D-Replay   — Runden-Auswahl + 3D-Replay-HTML-Export
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QLabel,
+    QPushButton, QPlainTextEdit, QVBoxLayout, QWidget,
+)
+
+from r3e_core.r3e_shared import R3EMemory
+from r3e_core.strategy import LiveStrategy, handoff_dict
+from r3e_core.logdata import read_log, session_from_log
+from r3e_core.rules import Ctx, analyze
+from r3e_core.advice import build_advice
+from r3e_core import profile
+from r3e_core.viewer import load_viewer
+from r3e_core.replay3d import export_replay
+
+from coach_strategy import CoachHandoff
+
+APP_VERSION = "0.3.0.0"
+
+
+def data_dir() -> Path:
+    """Dokumente\\R3E Boxengasse (eigener Ordner, parallel zu PitBoss)."""
+    docs = Path.home() / "Documents"
+    base = docs if docs.is_dir() else Path.home()
+    out = base / "R3E Boxengasse"
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    return out
+
+
+def handoff_path() -> Path:
+    """JSON-Handoff der Boxengasse (nicht die Coach-Datei: keine Konflikte)."""
+    return data_dir() / "r3e-boxengasse-pitstop.json"
+
+
+class DashboardTab(QWidget):
+    """Live-Telemetrie, Suite-Strategie und Coach-Handoff in einem Blick."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.mem = None
+        self.live = LiveStrategy()
+        self.handoff = CoachHandoff()
+        self._announced_pit = False
+        self._last_snap = None
+        self._last_res = None
+        self.tts_engine = None  # lazy: tts.SpeechEngine (PitBoss-Stimme)
+
+        lay = QVBoxLayout(self)
+        live_box = QGroupBox("Live-Telemetrie & Pitstop-Strategie")
+        grid = QGridLayout(live_box)
+        self.live_label = QLabel("Kein RaceRoom-Datenstrom ($R3E nicht gefunden).")
+        self.live_label.setWordWrap(True)
+        grid.addWidget(self.live_label, 0, 0, 1, 2)
+        self.rec_label = QLabel("Empfehlung: —")
+        self.rec_label.setWordWrap(True)
+        grid.addWidget(self.rec_label, 1, 0, 1, 2)
+        self.tts_check = QCheckBox("Sprachansage bei Boxeneinfahrt (PitBoss-Stimme)")
+        grid.addWidget(self.tts_check, 2, 0, 1, 2)
+        lay.addWidget(live_box)
+
+        coach_box = QGroupBox("Setup-Coach-Handoff (falls der externe Coach parallel läuft)")
+        cg = QVBoxLayout(coach_box)
+        self.coach_label = QLabel("—")
+        self.coach_label.setWordWrap(True)
+        cg.addWidget(self.coach_label)
+        lay.addWidget(coach_box)
+        lay.addStretch(1)
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._poll)
+        self.timer.start(1000)
+
+    def _poll(self):
+        if self.mem is None:
+            self.mem = R3EMemory.try_open(0.0)
+        frame = None
+        if self.mem is not None:
+            try:
+                frame = self.mem.read_frame()
+            except Exception:
+                frame = None
+        out = self.live.update(frame) if frame is not None else None
+        if out is not None:
+            self._last_snap, self._last_res = out
+            self._render_live(out)
+            self._write_handoff()
+            self._maybe_announce(frame)
+        else:
+            self.live_label.setText(
+                "Keine laufende Session (im Spiel ins Rennen/Training wechseln).")
+            self._announced_pit = False
+
+        data = self.handoff.poll()
+        if data:
+            try:
+                self.coach_label.setText(self.handoff.summary(data))
+            except Exception:
+                self.coach_label.setText("—")
+        else:
+            self.coach_label.setText("— (keine r3e-coach-pitstop.json aktiv)")
+
+    def _render_live(self, out):
+        snap, res = out
+
+        def f(v, nd=1):
+            try:
+                return f"{float(v):.{nd}f}"
+            except (TypeError, ValueError):
+                return "–"
+        wear_txt = " / ".join(f"{100 * float(w or 0):.0f} %"
+                              for w in (snap.get("wear") or ())) or "–"
+        txt = (f"Runde {snap.get('lap', '–')} von {snap.get('laps_total') or '∞'} · "
+               f"Tempo {f(snap.get('speed_kmh'), 0)} km/h · "
+               f"Sprit {f(snap.get('fuel_left'))} / {f(snap.get('fuel_capacity'), 0)} L · "
+               f"Verbrauch {f(snap.get('per_lap_used'))} L/Rd (gemessen) · "
+               f"Reifen verbraucht FL/FR/RL/RR: {wear_txt}")
+        self.live_label.setText(txt)
+        if res is not None:
+            parts = []
+            if getattr(res, "refuel_liters", 0):
+                parts.append(f"Tanken {f(res.refuel_liters)} L")
+            if getattr(res, "change_tires", False):
+                parts.append(f"Reifen: {res.tire_recommendation}")
+            parts.extend(getattr(res, "reasons", []) or [])
+            self.rec_label.setText("Empfehlung: " +
+                                    (" · ".join(parts) or "kein Stopp nötig"))
+
+    def _write_handoff(self):
+        if self._last_snap is None:
+            return
+        try:
+            d = handoff_dict(self._last_snap, self._last_res)
+            d["ts"] = time.time()
+            d["source"] = "r3e-boxengasse"
+            with open(handoff_path(), "w", encoding="utf-8") as fh:
+                json.dump(d, fh, ensure_ascii=False)
+        except Exception:
+            pass
+
+    def _maybe_announce(self, frame):
+        """Ansage genau einmal pro echtem Stopp (Lesson 0.5.11.1/0.5.11.2)."""
+        in_pit = bool(getattr(frame, "in_pitlane", False))
+        speed = float(getattr(frame, "speed_kmh", 0.0) or 0.0)
+        if not in_pit:
+            self._announced_pit = False
+            return
+        if not (speed < 5.0) or self._announced_pit:
+            return
+        self._announced_pit = True
+        if not self.tts_check.isChecked():
+            return
+        if self.tts_engine is None:
+            try:
+                from tts import SpeechEngine
+                self.tts_engine = SpeechEngine()
+                self.tts_engine.set_auto_read(True)
+            except Exception:
+                self.tts_engine = None
+        if self.tts_engine is not None and self.tts_engine.is_available():
+            lines = ["Motor ausschalten"]
+            if self._last_res is not None:
+                if getattr(self._last_res, "refuel_liters", 0):
+                    lines.insert(0, f"Tanken {self._last_res.refuel_liters:.0f} Liter")
+                if getattr(self._last_res, "change_tires", False):
+                    lines.insert(1, "Reifen wechseln")
+            self.tts_engine.speak("Boxenstopp: " + ", ".join(lines))
+
+
+class RecordTab(QWidget):
+    """Recorder: 44-Spalten-.coachlog in eigenem Thread."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.recorder = None
+        self.thread = None
+        lay = QGridLayout(self)
+        box = QGroupBox("Aufzeichnung (.coachlog, 44 Spalten)")
+        grid = QGridLayout(box)
+        grid.addWidget(QLabel("Zielordner:"), 0, 0)
+        self.dir_label = QLabel(str(data_dir() / "recordings"))
+        grid.addWidget(self.dir_label, 0, 1)
+        pick = QPushButton("Wählen …")
+        pick.clicked.connect(self._pick_dir)
+        grid.addWidget(pick, 0, 2)
+        self.start_btn = QPushButton("Aufzeichnung starten")
+        self.start_btn.clicked.connect(self._toggle)
+        grid.addWidget(self.start_btn, 1, 0, 1, 3)
+        self.status_label = QLabel("Bereit.")
+        self.status_label.setWordWrap(True)
+        grid.addWidget(self.status_label, 2, 0, 1, 3)
+        lay.addWidget(box)
+        lay.setRowStretch(0, 1)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._refresh)
+        self.timer.start(1000)
+
+    def _pick_dir(self):
+        d = QFileDialog.getExistingDirectory(self, "Zielordner", self.dir_label.text())
+        if d:
+            self.dir_label.setText(d)
+
+    def _toggle(self):
+        if self.recorder is not None:
+            self.recorder.stop()
+            self.start_btn.setText("Aufzeichnung starten")
+            return
+        from r3e_core.recorder import Recorder
+        self.recorder = Recorder(out_dir=self.dir_label.text())
+        self.thread = threading.Thread(target=self.recorder.run, daemon=True)
+        self.thread.start()
+        self.start_btn.setText("Aufzeichnung stoppen")
+
+    def _refresh(self):
+        if self.recorder is None:
+            return
+        st = self.recorder.status()
+        txt = (f"Status: {st.get('state')} · Samples: {st.get('samples')} · "
+               f"Datei: {os.path.basename(str(st.get('file') or '—'))}")
+        if st.get("error"):
+            txt += f" · Fehler: {st['error']}"
+        self.status_label.setText(txt)
+        if st.get("state") in ("stopped", "error") and self.thread and not self.thread.is_alive():
+            self.recorder = None
+            self.thread = None
+            self.start_btn.setText("Aufzeichnung starten")
+
+
+class AnalyseTab(QWidget):
+    """Regel- + Balance-Analyse mit Setup-Vorschlägen (Coach-Pipeline)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QGridLayout(self)
+        box = QGroupBox("Coachlog analysieren")
+        grid = QGridLayout(box)
+        grid.addWidget(QLabel("Datei:"), 0, 0)
+        self.file_label = QLabel("—")
+        grid.addWidget(self.file_label, 0, 1)
+        pick = QPushButton("Wählen …")
+        pick.clicked.connect(self._pick)
+        grid.addWidget(pick, 0, 2)
+        run = QPushButton("Analysieren")
+        run.clicked.connect(self._run)
+        grid.addWidget(run, 1, 0, 1, 3)
+        self.out = QPlainTextEdit()
+        self.out.setReadOnly(True)
+        grid.addWidget(self.out, 2, 0, 1, 3)
+        lay.addWidget(box)
+        lay.setRowStretch(0, 1)
+        self.path = None
+
+    def _pick(self):
+        p, _ = QFileDialog.getOpenFileName(
+            self, "Coachlog wählen", str(data_dir() / "recordings"),
+            "Coachlog (*.coachlog);;Alle Dateien (*)")
+        if p:
+            self.path = p
+            self.file_label.setText(p)
+
+    def _run(self):
+        if not self.path:
+            self.out.setPlainText("Zuerst eine .coachlog-Datei wählen.")
+            return
+        try:
+            session = session_from_log(self.path)
+            meta, _, _, _ = read_log(self.path)
+            vehicle = (meta.get("vehicle") or "").strip() or None
+            try:
+                profile.learn(session, vehicle)
+                windows = profile.windows(vehicle)
+            except Exception:
+                windows = None
+            ctx = Ctx(vehicle=vehicle or "")
+            if windows:
+                ctx.tyre_windows = windows
+            findings = analyze(session, ctx)
+            advice = build_advice(findings, vehicle=vehicle)
+            from r3e_core.report import render_text
+            self.out.setPlainText(render_text(findings, session, lang="de", advice=advice))
+        except Exception as exc:
+            self.out.setPlainText(f"Analyse fehlgeschlagen: {exc}")
+
+
+class ViewerTab(QWidget):
+    """Runden-Auswahl + 3D-Replay-Export (Runde A vs. schnellste Runde)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.data = None
+        lay = QGridLayout(self)
+        box = QGroupBox("Viewer & 3D-Replay")
+        grid = QGridLayout(box)
+        grid.addWidget(QLabel("Datei:"), 0, 0)
+        self.file_label = QLabel("—")
+        grid.addWidget(self.file_label, 0, 1)
+        pick = QPushButton("Wählen …")
+        pick.clicked.connect(self._pick)
+        grid.addWidget(pick, 0, 2)
+        grid.addWidget(QLabel("Runde A:"), 1, 0)
+        self.lap_combo = QComboBox()
+        grid.addWidget(self.lap_combo, 1, 1)
+        self.best_label = QLabel("Referenz (Runde B): —")
+        grid.addWidget(self.best_label, 2, 0, 1, 3)
+        exp = QPushButton("3D-Replay exportieren (Runde A vs. schnellste Runde)")
+        exp.clicked.connect(self._export)
+        grid.addWidget(exp, 3, 0, 1, 3)
+        self.status_label = QLabel("—")
+        self.status_label.setWordWrap(True)
+        grid.addWidget(self.status_label, 4, 0, 1, 3)
+        lay.addWidget(box)
+        lay.setRowStretch(0, 1)
+
+    def _pick(self):
+        p, _ = QFileDialog.getOpenFileName(
+            self, "Coachlog wählen", str(data_dir() / "recordings"),
+            "Coachlog (*.coachlog);;Alle Dateien (*)")
+        if not p:
+            return
+        try:
+            self.data = load_viewer(p)
+        except Exception as exc:
+            self.status_label.setText(f"Laden fehlgeschlagen: {exc}")
+            return
+        self.file_label.setText(p)
+        self.lap_combo.clear()
+        for lap in self.data.laps:
+            mark = "" if lap.valid else " (ungültig)"
+            self.lap_combo.addItem(f"Runde {lap.lap_no} · {lap.lap_time:.2f} s{mark}")
+        best = self.data.fastest
+        self.best_label.setText(
+            "Referenz (Runde B): automatisch schnellste gültige Runde "
+            + (f"(Runde {best.lap_no}, {best.lap_time:.2f} s)" if best else "— keine"))
+        self.status_label.setText(f"{len(self.data.laps)} Runden geladen.")
+
+    def _export(self):
+        if self.data is None or not self.data.laps:
+            self.status_label.setText("Zuerst ein Coachlog laden.")
+            return
+        idx = self.lap_combo.currentIndex()
+        if idx < 0:
+            self.status_label.setText("Keine Runde gewählt.")
+            return
+        lap_a = self.data.laps[idx]
+        lap_b = self.data.fastest
+        try:
+            out = export_replay(self.data, lap_a, lap_b)
+        except Exception as exc:
+            self.status_label.setText(f"Export fehlgeschlagen: {exc}")
+            return
+        self.status_label.setText(f"Exportiert: {out}")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(out))
