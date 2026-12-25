@@ -82,6 +82,31 @@ def tyre_window(vehicle):
     return TYRE_IDEAL
 
 
+def kpa_for_deviation(dev_c, step=5.0, lo=10.0, hi=40.0):
+    """kPa-Aenderung fuer eine Temperaturabweichung in Grad Celsius.
+
+    Faustregel: ~0.55 Grad Celsius pro kPa. Gerundet auf step-kPa-Schritte,
+    geklemmt auf lo..hi — kein fixer +/-10-kPa-Schritt mehr, egal wie weit
+    der Reifen ausserhalb des Zielfensters liegt.
+    """
+    if dev_c is None or dev_c <= 0.0:
+        return int(lo)
+    kpa = max(lo, min(hi, dev_c / 0.55))
+    return int(round(kpa / step) * step)
+
+
+def kpa_for_axle_spread(spread_c, step=5.0, lo=10.0, hi=20.0):
+    """kPa-Aenderung fuer eine Achs-Temperatur-Spreizung (Balance).
+
+    Druck ist das sekundaere Hebel (Stabi zuerst), deshalb haertere
+    Klemmung: 10 kPa Grundschritt, max 20 kPa, ~1 Grad Spreizung pro kPa.
+    """
+    if spread_c is None or spread_c <= 0.0:
+        return int(lo)
+    kpa = max(lo, min(hi, spread_c))
+    return int(round(kpa / step) * step)
+
+
 def is_fwd(vehicle):
     """True fuer bekannte Fronttriebler (Front-heiss ist dort normal)."""
     v = (vehicle or "").lower()
@@ -161,29 +186,31 @@ def rule_tyre_temps(session, ctx):
     spread = max(5.0, overall * 0.08)
     if front - rear > spread:
         _sev = "low" if fwd else "high"
+        _kpa = kpa_for_axle_spread(front - rear)
         _advice = ([{"de": "Bei Fronttrieblern normal — keine Setup-Änderung nötig.",
                      "en": "Normal for front-wheel drive — no setup change needed."}]
                    if fwd else
                    [{"de": "Stabi vorne eine Stufe weicher und/oder Bremsbalance 1–2 % nach hinten (R3E-Menü: Fahrwerk/Bremsen).",
                      "en": "Soften the front anti-roll bar one step and/or move brake balance 1–2 % rearward (R3E menu: Suspension/Brakes)."},
-                    {"de": "Reifendruck vorne um 10 kPa senken.",
-                     "en": "Lower front tyre pressure by 10 kPa."}])
+                    {"de": f"Reifendruck vorne um {_kpa} kPa senken.",
+                     "en": f"Lower front tyre pressure by {_kpa} kPa."}])
         out.append(Finding(
             "tyre_temp_balance", "tyres", _sev,
             {"de": f"Vorderreifen deutlich heißer als Hinterreifen (vorne {front:.1f} °C, hinten {rear:.1f} °C) — die Vorderachse leistet deutlich mehr Arbeit (Traktion, Bremsen, Lenken; bei Fronttrieblern normal, sonst Front entlasten).",
              "en": f"Front tyres much hotter than rears (front {front:.1f} °C, rear {rear:.1f} °C) — the front axle is doing far more work (traction, braking, steering; normal for FWD, otherwise unload the front)."},
             _advice,
-            data={"direction": "front_hot", "front": round(front, 1), "rear": round(rear, 1)}))
+            data={"direction": "front_hot", "front": round(front, 1), "rear": round(rear, 1), "kpa": _kpa}))
     elif rear - front > spread:
         out.append(Finding(
             "tyre_temp_balance", "tyres", "high",
             {"de": f"Hinterreifen deutlich heißer als Vorderreifen (hinten {rear:.1f} °C, vorne {front:.1f} °C) — Heck rutscht / zu wenig Heck-Abstützung.",
              "en": f"Rear tyres much hotter than fronts (rear {rear:.1f} °C, front {front:.1f} °C) — rear sliding / not enough rear support."},
+            _kpa = kpa_for_axle_spread(rear - front)
             [{"de": "Stabi hinten eine Stufe weicher (R3E-Menü: Fahrwerk).",
               "en": "Soften the rear anti-roll bar one step (R3E menu: Suspension)."},
-             {"de": "Reifendruck hinten um 10 kPa senken.",
-              "en": "Lower rear tyre pressure by 10 kPa."}],
-            data={"direction": "rear_hot", "front": round(front, 1), "rear": round(rear, 1)}))
+             {"de": f"Reifendruck hinten um {_kpa} kPa senken.",
+              "en": f"Lower rear tyre pressure by {_kpa} kPa."}],
+            data={"direction": "rear_hot", "front": round(front, 1), "rear": round(rear, 1), "kpa": _kpa}))
     if abs(left - right) > max(4.0, overall * 0.06):
         hot_de = "links" if left > right else "rechts"
         hot_en = "left" if left > right else "right"
@@ -230,15 +257,16 @@ def rule_tyre_temps(session, ctx):
         else:
             src_de = ""
             src_en = ""
+        _kpa = kpa_for_deviation((win[0] - axle_avg) if state == "cold" else (axle_avg - win[1]))
         out.append(Finding(
             "tyre_temp_window", "tyres", "medium",
             {"de": f"{lbl_de} zu {'kalt' if state == 'cold' else 'heiß'} (Ø {axle_avg:.1f} °C in den letzten Runden, Ziel {win[0]:.0f}–{win[1]:.0f} °C{src_de}).",
              "en": f"{lbl_en} too {'cold' if state == 'cold' else 'hot'} (avg {axle_avg:.1f} °C over the last laps, target {win[0]:.0f}–{win[1]:.0f} °C{src_en})."},
-            [{"de": f"Reifendruck {axle} um 10 kPa {change_de}.",
-              "en": f"{change_en.capitalize()} {axle} tyre pressure by 10 kPa."}],
+            [{"de": f"Reifendruck {axle} um {_kpa} kPa {change_de}.",
+              "en": f"{change_en.capitalize()} {axle} tyre pressure by {_kpa} kPa."}],
             data={"axle": axle, "state": state, "avg": round(axle_avg, 1),
                   "window": [round(win[0], 1), round(win[1], 1)],
-                  "learned": bool(learned)}))
+                  "kpa": _kpa, "learned": bool(learned)}))
     return out
 
 

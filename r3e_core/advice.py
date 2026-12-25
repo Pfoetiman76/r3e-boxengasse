@@ -15,6 +15,8 @@ parser/rules/store (R3E-Datenkonzept).
 """
 
 from .rules import adjustable_fields
+from .rules import kpa_for_deviation as _kpa_for_deviation
+from .rules import kpa_for_axle_spread as _kpa_for_axle_spread
 
 ADVICE_HEADER = {
     "de": "Empfohlene nächste Schritte (priorisiert — oben zuerst testen):",
@@ -129,31 +131,8 @@ def _delta_advice(rule, severity, field, delta, reason_de, reason_en, values):
                           f"um {amount} {unit} {word_de}", f"{word_en} by {amount} {unit}")
 
 
-def _kpa_for_deviation(dev_c, step=5.0, lo=10.0, hi=40.0):
-    """kPa-Aenderung fuer eine Temperaturabweichung in Grad Celsius.
-
-    Faustregel: ~0.55 Grad Celsius Temperatur-Aenderung pro kPa Druck-
-    aenderung. Ergebnis wird auf step-kPa-Schritte gerundet und auf
-    lo..hi geklemmt — nie mehr der feste +/-10-kPa-Ein-Klick-Schritt,
-    egal wie weit der Reifen ausserhalb des Zielfensters liegt.
-    """
-    if dev_c is None or dev_c <= 0.0:
-        return int(lo)
-    kpa = dev_c / 0.55
-    kpa = max(lo, min(hi, kpa))
-    return int(round(kpa / step) * step)
-
-
-def _kpa_for_axle_spread(spread_c, step=5.0, lo=10.0, hi=20.0):
-    """kPa-Aenderung fuer eine Achs-Temperatur-Spreizung (Balance-Finding).
-
-    Druck ist hier das sekundaere Hebel (Stabi zuerst); deshalb haertere
-    Klemmung: 10 kPa Grundschritt, max 20 kPa, ~1 Grad Spreizung pro kPa.
-    """
-    if spread_c is None or spread_c <= 0.0:
-        return int(lo)
-    kpa = max(lo, min(hi, spread_c))
-    return int(round(kpa / step) * step)
+# Faustregel-Helfer (_kpa_for_deviation/_kpa_for_axle_spread) kommen aus
+# rules.py — dort nutzen sie auch die Finding-Texte dieselbe Logik.
 
 
 STATE_WORDS = {
@@ -183,6 +162,9 @@ def _pressure_window_advice(rule, severity, state, tires, axle=None, data=None):
         except (TypeError, ValueError):
             dev_c = None
     kpa = _kpa_for_deviation(dev_c)
+    _given = _num(data.get("kpa"))
+    if _given is not None and _given > 0:
+        kpa = int(_given)   # von rules vorberechnet (konsistent mit Finding-Text)
     # 1.1.0.1: Fenster-Finding ist achsenspezifisch -> nur diese Achse raten
     if axle == "front":
         fields = ("pressure_front",)
@@ -329,6 +311,9 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
             if front is not None and rear is not None:
                 spread_c = abs(front - rear)
             kpa = _kpa_for_axle_spread(spread_c)
+            _given = _num(data.get("kpa"))
+            if _given is not None and _given > 0:
+                kpa = int(_given)  # von rules vorberechnet
             out.append(_delta_advice(rule, sev, field, -(kpa / 100.0), reason_de, reason_en, tires))
         elif rule == "tyre_temp_side":
             hot = data.get("hotter", "left")
