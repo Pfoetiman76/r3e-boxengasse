@@ -4,22 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "r3e-boxengasse"
-version = "0.2.0.0"
-description = "R3E Boxengasse: PitBoss-Kern + Setup-Coach-Kern in einer App (RaceRoom Racing Experience)"
+version = "0.3.0.0"
+description = "R3E Boxengasse: PitBoss-Basis mit integriertem Setup-Coach (RaceRoom Racing Experience)"
 requires-python = ">=3.10"
 dependencies = [
     "PySide6>=6.6",
+    "pywin32; sys_platform == 'win32'",
 ]
 
-[project.optional-dependencies]
-voice = ["vosk>=0.3.45", "sounddevice>=0.4.6"]
-dev = ["pytest>=7"]
-
 [project.scripts]
-r3e-boxengasse = "suite.gui:main_gui"
+r3e-boxengasse = "main:main"
 
 [tool.setuptools]
-packages = ["r3e_core", "pitboss_core", "suite"]
+packages = ["r3e_core"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

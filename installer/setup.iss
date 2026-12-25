@@ -1,42 +1,48 @@
-#define MyAppName "R3E Boxengasse"
-#define MyAppPublisher "Pfoetiman76"
-#define MyAppURL "https://github.com/Pfoetiman76/r3e-boxengasse"
-#ifndef MyAppVersion
-#define MyAppVersion "0.2.0.0"
+; Inno Setup Skript fuer R3E Boxengasse (PitBoss-Basis + integrierter Setup-Coach)
+; Baut aus dist\R3E-Boxengasse\ einen Windows-Installer.
+; Version kommt aus der Umgebungsvariable APP_VERSION (in CI aus dem Git-Tag).
+#define AppName "R3E Boxengasse"
+#ifndef AppVer
+  #define AppVer GetEnv("APP_VERSION")
+#endif
+#if AppVer == ""
+  #define AppVer "0.0.0"
 #endif
 
 [Setup]
-AppId={{8E4C2F63-9A17-4D5B-B3E2-7C60F1A2D948}
-AppName={#MyAppName}
-AppVersion={#MyAppVersion}
-AppPublisher={#MyAppPublisher}
-AppPublisherURL={#MyAppURL}
-AppSupportURL={#MyAppURL}
-DefaultDirName={localappdata}\R3E-Boxengasse
-DefaultGroupName=R3E Boxengasse
-DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
-OutputDir=..\dist-installer
-OutputBaseFilename=R3E-Boxengasse-Setup-{#MyAppVersion}
+AppName={#AppName}
+AppVersion={#AppVer}
+AppPublisher=Pfoetiman76
+AppPublisherURL=https://github.com/Pfoetiman76/r3e-boxengasse
+AppSupportURL=https://github.com/Pfoetiman76/r3e-boxengasse
+DefaultDirName={autopf}\{#AppName}
+DefaultGroupName={#AppName}
+UninstallDisplayName={#AppName} {#AppVer}
+OutputDir=Output
+OutputBaseFilename=R3E-Boxengasse-Setup-{#AppVer}
 Compression=lzma2
 SolidCompression=yes
+ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
-UninstallDisplayName=R3E Boxengasse
+PrivilegesRequired=lowest
+SetupIconFile=..\assets\boxengasse_app_icon.ico
+UninstallDisplayIcon={app}\R3E-Boxengasse.exe
 
 [Languages]
-Name: "german"; MessagesFile: "compiler:Languages\German.isl"
-Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "de"; MessagesFile: "compiler:Languages\German.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+Name: "desktopicon"; Description: "Desktop-Verknüpfung erstellen"; GroupDescription: "Zusätzliche Symbole:"
 
 [Files]
-Source: "..\dist\R3E-Boxengasse\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\R3E-Boxengasse\*"; DestDir: "{app}"; Excludes: "piper"; Flags: recursesubdirs createallsubdirs ignoreversion
+; Piper-Stimme (VOLL-Installer): PyInstaller 6 legt Datendateien unter _internal ab
+Source: "..\dist\R3E-Boxengasse\_internal\piper\*"; DestDir: "{app}\piper"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\R3E Boxengasse"; Filename: "{app}\R3E-Boxengasse.exe"
-Name: "{group}\{cm:UninstallProgram,R3E Boxengasse}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\R3E Boxengasse"; Filename: "{app}\R3E-Boxengasse.exe"; Tasks: desktopicon
+Name: "{group}\{#AppName}"; Filename: "{app}\R3E-Boxengasse.exe"
+Name: "{group}\{#AppName} deinstallieren"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\R3E-Boxengasse.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\R3E-Boxengasse.exe"; Description: "R3E Boxengasse starten"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\R3E-Boxengasse.exe"; Description: "{#AppName} starten"; Flags: nowait postinstall skipifsilent

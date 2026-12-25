@@ -1,7 +1,6 @@
 name: Build & Release
 
-# PitBoss-Stil: Release wird bei v*-Tags/-Zweigen gebaut
-# (Zweig v0.2.0.0 = main-Stand; der Build erzeugt Tag + Release selbst).
+# PitBoss-Stil: Release wird bei v*-Tags/-Zweigen gebaut.
 
 on:
   push:
@@ -21,56 +20,118 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.13'
 
       - name: Abhaengigkeiten
-        run: pip install PySide6 pyinstaller
+        run: pip install PySide6 pywin32 pyinstaller
 
       - name: Tests
         run: |
           pip install pytest
           pytest
 
-      - name: App bauen (PyInstaller onedir)
+      - name: Version aus Tag ableiten
+        shell: bash
+        run: echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      # Piper-Cache + deutsche Stimme (Thorsten high) buendeln wie bei PitBoss
+      - name: Piper-Cache wiederherstellen
+        uses: actions/cache@v4
+        with:
+          path: piper
+          key: piper-win-2023.11.14-2-thorsten-high-v1
+
+      - name: Piper + deutsche Stimme (Thorsten high) buendeln (offline im Installer)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          New-Item -ItemType Directory -Force -Path piper | Out-Null
+          $onnx_cached = Get-Item 'piper/de_DE-thorsten-high.onnx' -ErrorAction SilentlyContinue
+          if ((Test-Path 'piper/piper.exe') -and $onnx_cached -and $onnx_cached.Length -ge 20MB) {
+            Write-Host 'Piper + Stimme aus dem Cache vorhanden - Download uebersprungen.'
+          } else {
+          function FetchOne($url, $out) {
+            curl.exe -L --fail --retry 6 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 180 -o $out $url
+            return ($LASTEXITCODE -eq 0)
+          }
+          function Fetch($urls, $out) {
+            foreach ($u in $urls) {
+              Write-Host "Download: $u"
+              if (FetchOne $u $out) { return }
+              Write-Host "  fehlgeschlagen, naechste Quelle ..."
+            }
+            throw "Alle Quellen fehlgeschlagen fuer $out"
+          }
+          $piper_ok = $false
+          foreach ($i in 1..5) {
+            try {
+              Fetch @('https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip') 'piper.zip'
+              $piper_ok = $true
+              break
+            } catch {
+              Write-Host "Piper-Download Versuch $i von 5 fehlgeschlagen - warte 30 s ..."
+              Start-Sleep -Seconds 30
+            }
+          }
+          if (-not $piper_ok) {
+            Write-Host 'Letzter Fallback: gh-CLI (api.github.com) fuer das Piper-Binary'
+            gh release download 2023.11.14-2 --repo rhasspy/piper --pattern 'piper_windows_amd64.zip' --output piper.zip --clobber
+          }
+          Expand-Archive piper.zip -DestinationPath piper_tmp -Force
+          Copy-Item piper_tmp/piper/* piper/ -Recurse -Force
+          $vown  = 'https://github.com/Pfoetiman76/pitboss/releases/download/piper-assets'
+          $vtag  = 'https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/de/de_DE/thorsten/high'
+          $vmain = 'https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/high'
+          Fetch @("$vown/de_DE-thorsten-high.onnx",      "$vtag/de_DE-thorsten-high.onnx",      "$vmain/de_DE-thorsten-high.onnx")      'piper/de_DE-thorsten-high.onnx'
+          Fetch @("$vown/de_DE-thorsten-high.onnx.json", "$vtag/de_DE-thorsten-high.onnx.json", "$vmain/de_DE-thorsten-high.onnx.json") 'piper/de_DE-thorsten-high.onnx.json'
+          if (-not (Test-Path 'piper/piper.exe')) { throw 'piper.exe fehlt nach Download' }
+          $onnx = Get-Item 'piper/de_DE-thorsten-high.onnx' -ErrorAction SilentlyContinue
+          if (-not $onnx)            { throw 'Thorsten-High-Stimme fehlt nach Download' }
+          if ($onnx.Length -lt 20MB) { throw "Thorsten-High-Stimme unvollstaendig ($([math]::Round($onnx.Length/1MB,1)) MB)" }
+          Write-Host ("Stimme OK: {0:N1} MB" -f ($onnx.Length/1MB))
+          }
+          Get-ChildItem piper
+
+      - name: Assets erzeugen (falls nicht im Repo)
+        run: python tools/gen_assets.py
+
+      - name: PyInstaller-Build
         shell: pwsh
         run: |
-          pyinstaller --onedir --windowed --noupx --name "R3E-Boxengasse" suite_gui_entry.py
+          pyinstaller installer/boxengasse.spec --noconfirm
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller fehlgeschlagen (Exit $LASTEXITCODE)" }
           if (-not (Test-Path 'dist/R3E-Boxengasse/R3E-Boxengasse.exe')) {
             throw "R3E-Boxengasse.exe fehlt in dist - Build pruefen!"
+          }
+          if (-not (Test-Path 'dist/R3E-Boxengasse/_internal/piper/piper.exe')) {
+            throw "piper.exe fehlt in dist/R3E-Boxengasse/_internal/piper - Piper-Schritt pruefen!"
           }
 
       - name: Inno Setup installieren
         run: choco install innosetup -y --no-progress
 
-      - name: Version aus Tag ableiten
-        shell: bash
-        run: echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-
       - name: Installer bauen
         shell: pwsh
         run: |
-          $v = $env:APP_VERSION
-          if (-not $v) { $v = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])" }
-          Write-Host "Baue Installer fuer Version $v"
-          iscc installer\setup.iss /DMyAppVersion=$v
+          iscc installer\setup.iss
           if ($LASTEXITCODE -ne 0) { throw "Installer-Bau fehlgeschlagen (Exit $LASTEXITCODE)" }
-          Get-ChildItem dist-installer | ForEach-Object { Write-Host ("{0,10:N2} MB  {1}" -f ($_.Length/1MB), $_.Name) }
+          Get-ChildItem installer\Output | ForEach-Object { Write-Host ("{0,10:N2} MB  {1}" -f ($_.Length/1MB), $_.Name) }
 
       - name: Installer pruefen (Fail-Loud)
         shell: pwsh
         run: |
-          $setup = Get-ChildItem 'dist-installer/R3E-Boxengasse-Setup-*.exe' | Select-Object -First 1
-          if (-not $setup) { throw 'Setup-exe fehlt in dist-installer' }
-          if ($setup.Length -lt 20MB) { throw "Setup verdaechtig klein ($([math]::Round($setup.Length/1MB,1)) MB < 20 MB)" }
+          $setup = Get-ChildItem 'installer/Output/R3E-Boxengasse-Setup-*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'Setup-exe fehlt in installer/Output' }
+          if ($setup.Length -lt 50MB) { throw "Setup verdaechtig klein ($([math]::Round($setup.Length/1MB,1)) MB < 50 MB) - Piper-Stimme vermutlich nicht enthalten" }
           Write-Host ("Setup OK: {0:N1} MB ({1})" -f ($setup.Length/1MB), $setup.Name)
-          (Get-FileHash $setup.FullName -Algorithm SHA256).Hash | Out-File "dist-installer\SHA256-Setup.txt" -Encoding ascii
+          (Get-FileHash $setup.FullName -Algorithm SHA256).Hash | Out-File "installer\Output\SHA256-Setup.txt" -Encoding ascii
 
       - name: Release veroeffentlichen
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist-installer/R3E-Boxengasse-Setup-*.exe
-            dist-installer/SHA256-Setup.txt
+            installer/Output/R3E-Boxengasse-Setup-*.exe
+            installer/Output/SHA256-Setup.txt
           generate_release_notes: true
           tag_name: ${{ github.ref_name }}

@@ -1,4 +1,4 @@
-"""Smoketests der R3E Suite: alle Kernmodule importierbar, Strategie- und
+"""Smoketests der R3E Boxengasse: Kernmodule importierbar, Strategie- und
 Handoff-Pipeline funktional. Qt-frei (GUI separat per py_compile)."""
 
 import json
@@ -28,12 +28,13 @@ def test_import_r3e_core():
     import r3e_core.store  # noqa: F401
 
 
-def test_import_pitboss_core():
-    import pitboss_core.coach_strategy  # noqa: F401
-    import pitboss_core.raceroom_sm  # noqa: F401
-    import pitboss_core.blindspot  # noqa: F401
+def test_import_pitboss_modules():
+    import coach_strategy  # noqa: F401
+    import raceroom_sm  # noqa: F401
+    import blindspot  # noqa: F401
+    import updater  # noqa: F401
     try:
-        import pitboss_core.tts  # noqa: F401
+        import tts  # noqa: F401
     except Exception:
         pass  # Windows-Backends optional
 
@@ -68,11 +69,10 @@ def test_strategy_live_fake_frame():
     assert out is not None
     snap, res = out
     assert snap.get("lap") == 2
-    assert res is not None or snap  # Pipeline liefert mindestens Snapshot
 
 
 def test_handoff_poll():
-    from pitboss_core.coach_strategy import CoachHandoff
+    from coach_strategy import CoachHandoff
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "r3e-coach-pitstop.json"
         now = time.time()

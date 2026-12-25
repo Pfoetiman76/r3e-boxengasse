@@ -13,7 +13,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest
+      - run: pip install pytest PySide6 pywin32
       - run: pytest
-      - run: python -m py_compile suite/gui.py suite_gui_entry.py r3e_core/*.py pitboss_core/*.py
+      - name: py_compile (Syntax-Guillotine)
         shell: bash
+        run: |
+          python -m py_compile main.py coach_tabs.py updater.py tts.py raceroom_sm.py \
+            vr_overlay.py blindspot.py corner_db.py pitboss_history.py ai_providers.py \
+            coach_strategy.py r3e_core/*.py
+          python tools/gen_assets.py
