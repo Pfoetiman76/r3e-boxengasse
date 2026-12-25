@@ -17,6 +17,7 @@ parser/rules/store (R3E-Datenkonzept).
 from .rules import adjustable_fields
 from .rules import kpa_for_deviation as _kpa_for_deviation
 from .rules import kpa_for_axle_spread as _kpa_for_axle_spread
+from .rules import bias_pct_for_disc_spread as _bias_pct_for_disc_spread
 
 ADVICE_HEADER = {
     "de": "Empfohlene nächste Schritte (priorisiert — oben zuerst testen):",
@@ -289,7 +290,18 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
                                     f"that tyre carries more load (remaining-grip split)."}))
         elif rule == "brake_balance":
             direction = data.get("direction", "too_front")
-            delta = -2.0 if direction == "too_front" else +2.0
+            # Prozentpunkte aus der gemessenen Scheiben-Spreizung statt
+            # fix 2 % (Schwelle 60 C: siehe rule_brakes), konsistent mit
+            # dem Finding-Text (rules liefert bias_pct mit).
+            spread_c = None
+            front, rear = _num(data.get("front")), _num(data.get("rear"))
+            if front is not None and rear is not None:
+                spread_c = abs(front - rear)
+            pct = _bias_pct_for_disc_spread(spread_c, data.get("lockups"))
+            _given = _num(data.get("bias_pct"))
+            if _given is not None and _given > 0:
+                pct = _given
+            delta = -float(pct) if direction == "too_front" else float(pct)
             reason_de = ("vordere Bremsscheiben deutlich heißer als hintige"
                          if direction == "too_front"
                          else "hintere Bremsscheiben deutlich heißer als vordere")

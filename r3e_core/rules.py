@@ -95,6 +95,18 @@ def kpa_for_deviation(dev_c, step=5.0, lo=10.0, hi=40.0):
     return int(round(kpa / step) * step)
 
 
+def bias_pct_for_disc_spread(spread_c, lockups=0, lo=2.0, hi=6.0):
+    """Prozentpunkte Bremsbalance-Verschiebung fuer Scheiben-Temperatur-Spreizung.
+
+    Grundschritt 2 %, je 30 Grad Spreizung ueber der 60-Grad-Schwelle ein
+    Prozentpunkt mehr, sichtbare Blockierer (+1) — gerundet, geklemmt auf 2..6 %.
+    """
+    if spread_c is None or spread_c <= 0.0:
+        return lo
+    pct = lo + max(0.0, spread_c - 60.0) / 30.0 + (1.0 if lockups and lockups > 5 else 0.0)
+    return round(min(hi, pct))
+
+
 def kpa_for_axle_spread(spread_c, step=5.0, lo=10.0, hi=20.0):
     """kPa-Aenderung fuer eine Achs-Temperatur-Spreizung (Balance).
 
@@ -352,25 +364,27 @@ def rule_brakes(session, ctx):
     diff = front - rear
     if diff > 60 or (diff > 30 and lockups > 5):
         sev = "high" if lockups > 5 else "medium"
+        _pct = bias_pct_for_disc_spread(diff, lockups)
         out.append(Finding(
             "brake_balance", "brakes", sev,
             {"de": f"Bremsbalance zu weit vorne (vorn {front:.0f} °C, hinten {rear:.0f} °C" + (f", {lockups} mutmaßliche Blockierer" if lockups else "") + ").",
              "en": f"Brake balance too far forward (front {front:.0f} °C, rear {rear:.0f} °C" + (f", {lockups} suspected lock-ups" if lockups else "") + ")."},
-            [{"de": "Bremsbalance 1–2 % nach hinten verschieben (R3E-Menü: Bremsen).",
-              "en": "Move brake balance 1–2 % rearward (R3E menu: Brakes)."},
+            [{"de": f"Bremsbalance {_pct} % nach hinten verschieben (R3E-Menü: Bremsen).",
+              "en": f"Move brake balance {_pct} % rearward (R3E menu: Brakes)."},
              {"de": "Bremsdruck vorn reduzieren, falls verstellbar.",
               "en": "Reduce front brake pressure if adjustable."}],
             data={"direction": "too_front", "front": round(front, 1), "rear": round(rear, 1),
-                  "lockups": lockups}))
+                  "lockups": lockups, "bias_pct": _pct}))
     elif rear - front > 60:
+        _pct = bias_pct_for_disc_spread(rear - front, lockups)
         out.append(Finding(
             "brake_balance", "brakes", "medium",
             {"de": f"Bremsbalance zu weit hinten (hinten {rear:.0f} °C, vorn {front:.0f} °C) — lange Bremswege, Instabilität.",
              "en": f"Brake balance too far rearward (rear {rear:.0f} °C, front {front:.0f} °C) — long stopping distances, instability."},
-            [{"de": "Bremsbalance 1–2 % nach vorne verschieben (R3E-Menü: Bremsen).",
-              "en": "Move brake balance 1–2 % forward (R3E menu: Brakes)."}],
+            [{"de": f"Bremsbalance {_pct} % nach vorne verschieben (R3E-Menü: Bremsen).",
+              "en": f"Move brake balance {_pct} % forward (R3E menu: Brakes)."}],
             data={"direction": "too_rear", "front": round(front, 1), "rear": round(rear, 1),
-                  "lockups": lockups}))
+                  "lockups": lockups, "bias_pct": _pct}))
     return out
 
 
