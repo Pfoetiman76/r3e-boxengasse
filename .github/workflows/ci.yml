@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feature/**", "fix/**"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest
+      - run: pytest
+      - run: python -m py_compile suite/gui.py suite_gui_entry.py r3e_core/*.py pitboss_core/*.py
+        shell: bash
