@@ -1,0 +1,76 @@
+name: Build & Release
+
+# PitBoss-Stil: Release wird bei v*-Tags/-Zweigen gebaut
+# (Zweig v0.2.0.0 = main-Stand; der Build erzeugt Tag + Release selbst).
+
+on:
+  push:
+    tags: ['v*']
+    branches: ['v*']
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Abhaengigkeiten
+        run: pip install PySide6 pyinstaller
+
+      - name: Tests
+        run: |
+          pip install pytest
+          pytest
+
+      - name: App bauen (PyInstaller onedir)
+        shell: pwsh
+        run: |
+          pyinstaller --onedir --windowed --noupx --name "R3E-Boxengasse" suite_gui_entry.py
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller fehlgeschlagen (Exit $LASTEXITCODE)" }
+          if (-not (Test-Path 'dist/R3E-Boxengasse/R3E-Boxengasse.exe')) {
+            throw "R3E-Boxengasse.exe fehlt in dist - Build pruefen!"
+          }
+
+      - name: Inno Setup installieren
+        run: choco install innosetup -y --no-progress
+
+      - name: Version aus Tag ableiten
+        shell: bash
+        run: echo "APP_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Installer bauen
+        shell: pwsh
+        run: |
+          $v = $env:APP_VERSION
+          if (-not $v) { $v = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])" }
+          Write-Host "Baue Installer fuer Version $v"
+          iscc installer\setup.iss /DMyAppVersion=$v
+          if ($LASTEXITCODE -ne 0) { throw "Installer-Bau fehlgeschlagen (Exit $LASTEXITCODE)" }
+          Get-ChildItem dist-installer | ForEach-Object { Write-Host ("{0,10:N2} MB  {1}" -f ($_.Length/1MB), $_.Name) }
+
+      - name: Installer pruefen (Fail-Loud)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem 'dist-installer/R3E-Boxengasse-Setup-*.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'Setup-exe fehlt in dist-installer' }
+          if ($setup.Length -lt 20MB) { throw "Setup verdaechtig klein ($([math]::Round($setup.Length/1MB,1)) MB < 20 MB)" }
+          Write-Host ("Setup OK: {0:N1} MB ({1})" -f ($setup.Length/1MB), $setup.Name)
+          (Get-FileHash $setup.FullName -Algorithm SHA256).Hash | Out-File "dist-installer\SHA256-Setup.txt" -Encoding ascii
+
+      - name: Release veroeffentlichen
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist-installer/R3E-Boxengasse-Setup-*.exe
+            dist-installer/SHA256-Setup.txt
+          generate_release_notes: true
+          tag_name: ${{ github.ref_name }}

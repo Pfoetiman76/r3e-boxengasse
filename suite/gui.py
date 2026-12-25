@@ -23,16 +23,19 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtCore import QTimer, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
-    QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMainWindow, QPushButton,
-    QPlainTextEdit, QTabWidget, QVBoxLayout, QWidget,
+    QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QProgressDialog, QPushButton, QPlainTextEdit, QTabWidget, QVBoxLayout,
+    QWidget,
 )
 
+from . import updater
+
 APP_NAME = "R3E Boxengasse"
-__version__ = "0.1.0.0"
+__version__ = "0.2.0.0"
 
 from r3e_core.r3e_shared import R3EMemory
 from r3e_core.strategy import LiveStrategy, handoff_dict
@@ -386,6 +389,37 @@ class ViewerTab(QWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(out))
 
 
+class UpdateCheckWorker(QThread):
+    """Automatische Update-Pruefung beim Start im Hintergrund (PitBoss-Stil)."""
+    result = Signal(object, str)  # (info | None, fehler)
+
+    def run(self):
+        try:
+            info = updater.check_for_update(__version__)
+            self.result.emit(info, "")
+        except Exception as e:
+            self.result.emit(None, str(e))
+
+
+class UpdateDownloadWorker(QThread):
+    """Laedt den Installer im Hintergrund und meldet Fortschritt."""
+    progress = Signal(int, int)
+    finished_result = Signal(str, str)  # (pfad, fehler)
+
+    def __init__(self, url, dest, parent=None):
+        super().__init__(parent)
+        self.url = url
+        self.dest = dest
+
+    def run(self):
+        try:
+            updater.download_asset(self.url, self.dest,
+                                   progress_cb=lambda d, t: self.progress.emit(int(d), int(t)))
+            self.finished_result.emit(self.dest, "")
+        except Exception as e:
+            self.finished_result.emit("", str(e))
+
+
 class SuiteGui(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -398,6 +432,101 @@ class SuiteGui(QMainWindow):
         tabs.addTab(AnalyseTab(self), "Analyse")
         tabs.addTab(ViewerTab(self), "Viewer & 3D-Replay")
         self.setCentralWidget(tabs)
+
+        # ---- Update-Kanal wie PitBoss: Menü + Auto-Check beim Start ----
+        m = self.menuBar().addMenu("&Update")
+        a = m.addAction("Nach Updates suchen …")
+        a.triggered.connect(self._check_updates)
+        self._auto_check_updates()
+
+    # ---------- Update (PitBoss-Ablauf: Installer laden + starten) ----------
+
+    def _check_updates(self):
+        try:
+            info = updater.check_for_update(__version__)
+        except Exception as e:
+            QMessageBox.warning(self, "Update", f"Update-Prüfung fehlgeschlagen: {e}")
+            return
+        if info is None:
+            QMessageBox.information(self, "Update", f"Du bist aktuell (v{__version__}).")
+            return
+        self._show_update_dialog(info)
+
+    def _auto_check_updates(self):
+        """Beim Start: im Hintergrund pruefen; nur melden, wenn neueres Release."""
+        self._upd_check = UpdateCheckWorker()
+
+        def on_result(info, err):
+            if err:
+                pass  # still: keine Meldung ohne Netz
+            elif info is not None:
+                self._show_update_dialog(info)
+
+        self._upd_check.result.connect(on_result)
+        self._upd_check.start()
+
+    def _show_update_dialog(self, info):
+        box = QMessageBox(self)
+        box.setWindowTitle("Update verfügbar")
+        box.setText(f"Neue Version {info['version']} verfügbar.\nInstalliert: {__version__}.")
+        if info.get("notes"):
+            box.setInformativeText(info["notes"][:600])
+        dl_btn = None
+        if info.get("asset_url"):
+            dl_btn = box.addButton("Herunterladen & installieren", QMessageBox.AcceptRole)
+        open_btn = box.addButton("Download-Seite öffnen", QMessageBox.AcceptRole)
+        box.addButton("Später", QMessageBox.RejectRole)
+        box.exec()
+        clicked = box.clickedButton()
+        if dl_btn is not None and clicked is dl_btn:
+            self._download_and_launch(info)
+        elif clicked is open_btn:
+            QDesktopServices.openUrl(QUrl(info["url"]))
+
+    def _download_and_launch(self, info):
+        url = info.get("asset_url") or ""
+        if not url:
+            QDesktopServices.openUrl(QUrl(info["url"]))
+            return
+        updates_dir = Path(app_dir()) / "updates"
+        try:
+            updates_dir.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+        fname = url.split("/")[-1] or f"R3E-Boxengasse-Setup-{info.get('version', '')}.exe"
+        dest = str(updates_dir / fname)
+        dlg = QProgressDialog("Lade Update …", "Abbrechen", 0, 100, self)
+        dlg.setWindowTitle("Update")
+        dlg.setAutoClose(False)
+        dlg.setAutoReset(False)
+        dlg.setValue(0)
+        self._upd_worker = UpdateDownloadWorker(url, dest)
+
+        def on_prog(d, t):
+            dlg.setValue(int(d * 100 / t) if t else 0)
+
+        def on_done(path, err):
+            dlg.close()
+            if err or not path:
+                QMessageBox.warning(self, "Update", f"Download fehlgeschlagen: {err}\n\nIch öffne die Download-Seite.")
+                QDesktopServices.openUrl(QUrl(info["url"]))
+                return
+            try:
+                if hasattr(os, "startfile"):
+                    os.startfile(path)
+                else:
+                    import subprocess
+                    subprocess.Popen([path])
+            except Exception as e:
+                QMessageBox.warning(self, "Update", f"Installer-Start fehlgeschlagen: {e}\nDatei liegt im Ordner 'updates'.")
+                return
+            QApplication.quit()
+
+        self._upd_worker.progress.connect(on_prog)
+        self._upd_worker.finished_result.connect(on_done)
+        dlg.canceled.connect(self._upd_worker.requestInterruption)
+        self._upd_worker.start()
+        dlg.exec()
 
 
 def main_gui():
