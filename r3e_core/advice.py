@@ -170,6 +170,11 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
     Reihenfolge folgt den Fundstellen (analyze sortiert bereits high → low).
     vehicle: Fahrzeugname (Meta) — filtert Vorschläge auf die im Spiel
     einstellbaren Parameter (rules.adjustable_fields, 1.7.0.2).
+    Seit dem Setup-Leitfaden (Quicker Laps Engineered) wird die Liste
+    abschließend nach dessen Abstimm-Reihenfolge sortiert: 1. Reifendruck,
+    2. Stabilisatoren, 3. Bremsbalance, danach Feinschliff (Sturz, Flügel,
+    Fahrhöhe, Elektronik). Dedup bleibt davor: die wichtigste Nennung
+    eines Feldes gewinnt, hier aendert sich nur die Anzeige-Reihenfolge.
     """
     chassis = chassis or {}
     tires = tires or {}
@@ -319,6 +324,31 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
             continue
         seen.add(key)
         uniq.append(a)
+
+    # Setup-Leitfaden: Abstimm-Reihenfolge (Druck -> ARB -> Bremsbalance ->
+    # Feinschliff). Stabil sortiert: gleiche Prioritaet behaelt die
+    # Fundstellen-Reihenfolge (high -> low) bei.
+    FIELD_ORDER = {
+        "pressure_front": 0, "pressure_rear": 0,   # 1. Reifendruck
+        "arb_front": 1, "arb_rear": 1,             # 2. Stabilisatoren
+        "brake_bias": 2,                           # 3. Bremsbalance
+        "camber_front": 3, "camber_rear": 3,       # Feinschliff ab hier
+        "wing_front": 4, "wing_rear": 4,
+        "ride_height_front": 5, "ride_height_rear": 5,
+        "tc": 6, "abs": 6,
+    }
+
+    def _prio(item):
+        field = item.get("field")
+        if field in FIELD_ORDER:
+            return FIELD_ORDER[field]
+        # Freitext-Druck-Hinweise (tyre_temp_side) zaehlen zum Reifendruck
+        if field is None and item.get("rule") == "tyre_temp_side":
+            return 0
+        return 9
+
+    ordered = sorted(enumerate(uniq), key=lambda p: (_prio(p[1]), p[0]))
+    uniq = [a for _, a in ordered]
     return uniq
 
 
