@@ -910,6 +910,11 @@ class Sample:
     tire_fr_slip_ms: float = 0.0
     tire_rl_slip_ms: float = 0.0
     tire_rr_slip_ms: float = 0.0
+    # 0.3.1.1: Federweg je Ecke (mm) fuer die Weber-Roll-Erkennung (0 = nicht verfuegbar)
+    susp_travel_fl: float = 0.0
+    susp_travel_fr: float = 0.0
+    susp_travel_rl: float = 0.0
+    susp_travel_rr: float = 0.0
     # 0.4.7.1: Roh-Fahrereingabe (unfiltered) fuer das Pedal-Input-Overlay
     input_throttle: float = 0.0
     input_brake: float = 0.0
@@ -11590,6 +11595,7 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
                 "tire_temp_cold_c", "tire_temp_opt_c", "tire_temp_hot_c",
                 "rear_brake_bias", "brake_fl_pressure", "brake_fr_pressure", "brake_rl_pressure", "brake_rr_pressure",
                 "tire_fl_slip_ms", "tire_fr_slip_ms", "tire_rl_slip_ms", "tire_rr_slip_ms",
+                "susp_travel_fl", "susp_travel_fr", "susp_travel_rl", "susp_travel_rr",
                 "session_type", "session_remaining_s", "session_current_et", "session_end_et",
                 "game_phase", "yellow_flag_state", "player_flag",
                 "track_length_m"
@@ -11632,6 +11638,7 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
                     f"{s.tire_temp_cold_c:.6f}", f"{s.tire_temp_opt_c:.6f}", f"{s.tire_temp_hot_c:.6f}",
                     f"{s.rear_brake_bias:.6f}", f"{s.brake_fl_pressure:.6f}", f"{s.brake_fr_pressure:.6f}", f"{s.brake_rl_pressure:.6f}", f"{s.brake_rr_pressure:.6f}",
                     f"{s.tire_fl_slip_ms:.6f}", f"{s.tire_fr_slip_ms:.6f}", f"{s.tire_rl_slip_ms:.6f}", f"{s.tire_rr_slip_ms:.6f}",
+                    f"{s.susp_travel_fl:.6f}", f"{s.susp_travel_fr:.6f}", f"{s.susp_travel_rl:.6f}", f"{s.susp_travel_rr:.6f}",
                     s.session_type, f"{s.session_remaining_s:.6f}", f"{s.session_current_et:.6f}", f"{s.session_end_et:.6f}",
                     s.game_phase, s.yellow_flag_state, s.player_flag,
                     f"{s.track_length_m:.6f}"

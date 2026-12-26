@@ -964,6 +964,12 @@ class R3EReader:
             gap_leader_s=abs(gap_leader) if gap_leader > -0.5 else 0.0,
             abs_on=_na_int(d.aid_settings.abs, 0) >= 1,
             dmg_engine_pct=dmg[0], dmg_transmission_pct=dmg[1], dmg_aero_pct=dmg[2], dmg_suspension_pct=dmg[3],
+            # 0.3.1.1: Federweg je Ecke in mm (suspension_deflection, m -> mm)
+            # fuer die Weber-Roll-Erkennung (balance.py: susp_travel_{fl,fr,rl,rr})
+            susp_travel_fl=_f(P.suspension_deflection[0]) * 1000.0,
+            susp_travel_fr=_f(P.suspension_deflection[1]) * 1000.0,
+            susp_travel_rl=_f(P.suspension_deflection[2]) * 1000.0,
+            susp_travel_rr=_f(P.suspension_deflection[3]) * 1000.0,
             tire_temp_cold_c=tw[0], tire_temp_opt_c=tw[1], tire_temp_hot_c=tw[2],
             pit_window_status=_na_int(d.pit_window_status, -1),
             pit_elapsed_s=_pos(d.pit_elapsed_time, -1.0),
