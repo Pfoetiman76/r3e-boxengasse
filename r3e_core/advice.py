@@ -10,11 +10,19 @@ Langsamkurven-Untersteuern -> mechanisch (Stabi vorn), Schnellkurven-
 Untersteuern -> Aero (Frontflügel), Übersteuern -> Stabi hinten bzw.
 Heckflügel.
 
+0.3.x Weber-Umbau ("Fahrdynamik in Perfektion", Kap. 6.4): Die Balance-
+Advice folgt der Weber-Matrix nach Kurvenphase — Eingang: Dämpfer
+(nach Bremszone Zugstufe vorn), Mitte: Stabi (bei starkem Roll HärTER
+statt weicher), Ausgang: Zugstufe vorn bzw. hinten mehr Einfederung;
+Fronttriehler bekommen am Ausgang Nachspur hinten. Dämpfer-Advice
+erscheint nur bei Autos, deren Fahrwerk im Spiel frei einstellbar ist
+(Auto-Filter greift automatisch).
+
 Qt-frei, reine Python-Standardbibliothek — dieselben Regeln wie
 parser/rules/store (R3E-Datenkonzept).
 """
 
-from .rules import adjustable_fields
+from .rules import adjustable_fields, is_fwd
 from .rules import kpa_for_deviation as _kpa_for_deviation
 from .rules import kpa_for_axle_spread as _kpa_for_axle_spread
 from .rules import bias_pct_for_disc_spread as _bias_pct_for_disc_spread
@@ -41,6 +49,15 @@ LABELS = {
     "brake_bias": {"de": "Bremsbalance", "en": "Brake bias"},
     "pressure_front": {"de": "Reifendruck vorne", "en": "Front tyre pressure"},
     "pressure_rear": {"de": "Reifendruck hinten", "en": "Rear tyre pressure"},
+    # 0.3.x Weber-Umbau ("Fahrdynamik in Perfektion"): Dämpferstufen
+    # und Spur hinten (Fronttriehler-Trick) als eigene Advice-Felder.
+    # R3E-blank: nur bei Autos mit freiem Fahrwerk sichtbar; der
+    # Auto-Filter (adjustable_fields) entfernt sie sonst automatisch.
+    "damper_front_rebound": {"de": "Zugstufe vorn", "en": "Front rebound"},
+    "damper_rear_rebound": {"de": "Zugstufe hinten", "en": "Rear rebound"},
+    "damper_front_bump": {"de": "Druckstufe vorn (Lowspeed)", "en": "Front bump (low-speed)"},
+    "damper_rear_bump": {"de": "Druckstufe hinten (Lowspeed)", "en": "Rear bump (low-speed)"},
+    "toe_rear": {"de": "Spur hinten", "en": "Rear toe"},
 }
 
 UNITS = {
@@ -205,6 +222,15 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
     chassis = chassis or {}
     tires = tires or {}
     out = []
+    # 0.3.x Weber: Roll-Befunde (balance.py chassis_roll) koppeln mit der
+    # Balance-Advice — bei starkem Roll einer Achse empfiehlt Weber den
+    # Stabi dieser Achse HAERTER statt weicher.
+    roll_axles = set()
+    for f in findings:
+        if getattr(f, "rule", "") == "chassis_roll" and getattr(f, "data", None):
+            axle = f.data.get("axle")
+            if axle:
+                roll_axles.add(axle)
     for f in findings:
         data = getattr(f, "data", None) or {}
         rule, sev = f.rule, f.severity
@@ -213,16 +239,35 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
             # keine Setup-Aenderung, keine Advice.
             continue
         if rule == "understeer":
-            out.append(_step_advice(rule, sev, "arb_front", -1, "weicher", "softer",
-                                    "Untersteuern in Kurven", "understeer in corners", chassis))
+            # 0.3.x Weber: starkes Front-Roll (chassis_roll-Fundstelle)
+            # dreht den Stabi-Hebel um — härter statt weicher.
+            if "front" in roll_axles:
+                out.append(_step_advice(rule, sev, "arb_front", +1, "härter", "stiffer",
+                                        "Untersteuern in Kurven bei starkem Front-Roll "
+                                        "(Weber: Stabi vorne härter)",
+                                        "understeer in corners with heavy front roll "
+                                        "(Weber: stiffer front ARB)",
+                                        chassis))
+            else:
+                out.append(_step_advice(rule, sev, "arb_front", -1, "weicher", "softer",
+                                        "Untersteuern in Kurven", "understeer in corners", chassis))
             # Zweit-Hebel Bremsbalance: keine Messgroesse, deshalb nach
             # Schwere des Befunds staffeln (high -> 3 %, sonst 2 %).
             _bb = 3.0 if sev == "high" else 2.0
             out.append(_delta_advice(rule, sev, "brake_bias", +_bb,
                                       "Untersteuern in Kurven", "understeer in corners", chassis))
         elif rule == "oversteer":
-            out.append(_step_advice(rule, sev, "arb_rear", -1, "weicher", "softer",
-                                    "Übersteuerneigung des Hecks", "rear oversteer tendency", chassis))
+            if "rear" in roll_axles:
+                # 0.3.x Weber: Heck rollt stark -> Stabi hinten härter
+                out.append(_step_advice(rule, sev, "arb_rear", +1, "härter", "stiffer",
+                                        "Übersteuerneigung bei starkem Heck-Roll "
+                                        "(Weber: Stabi hinten härter)",
+                                        "oversteer tendency with heavy rear roll "
+                                        "(Weber: stiffer rear ARB)",
+                                        chassis))
+            else:
+                out.append(_step_advice(rule, sev, "arb_rear", -1, "weicher", "softer",
+                                        "Übersteuerneigung des Hecks", "rear oversteer tendency", chassis))
         elif rule == "aero_understeer":
             # 0.9.4.0: Abtriebsbalance zu hecklastig — mehr Abtrieb vorn
             # (oder weniger hinten, wenn Luftwiderstand zählt).
@@ -241,12 +286,61 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
                                     "nervous rear in fast corners — rear downforce missing",
                                     chassis))
         elif rule == "balance_understeer":
-            # 1.1.0: gemessene Kurven-Analyse — Schnellkurven Aero, sonst mechanisch
+            # 0.3.x Weber-Matrix ("Fahrdynamik in Perfektion",
+            # Vorgehensweise bei Untersteuern): Der Hebel haengt an
+            # Kurvenphase und Band, nicht mehr pauschal am Stabi.
             band = data.get("band", "slow")
-            if band == "fast":
+            phase = data.get("phase", "mid")
+            if phase == "exit":
+                # Ausgang: Zugstufe vorn; Fronttriehler zusaetzlich
+                # Nachspur hinten (Weber-Sonderfall Frontantrieb) —
+                # nie mit hartem Heckdaempfer kombinieren.
+                out.append(_step_advice(rule, sev, "damper_front_rebound", +1, "härter", "stiffer",
+                                        "Untersteuern am Kurvenausgang (Weber: vorn mehr Zugstufe)",
+                                        "understeer on corner exit (Weber: more front rebound)",
+                                        chassis))
+                if vehicle and is_fwd(vehicle):
+                    out.append(_step_advice(rule, sev, "toe_rear", +1,
+                                            "in Richtung Nachspur", "towards toe-in",
+                                            "Fronttriehler schiebt unter Gas aus der Kurve "
+                                            "(Weber: Nachspur hinten lässt das Heck mitlenken)",
+                                            "FWD pushes out of corners under power "
+                                            "(Weber: rear toe-in makes the rear follow)",
+                                            chassis))
+            elif phase == "entry":
+                if data.get("entry_brake"):
+                    # Weber: Eingang nach harter Bremszone -> vorn mehr Zugstufe
+                    out.append(_step_advice(rule, sev, "damper_front_rebound", +1, "härter", "stiffer",
+                                            "Untersteuern direkt nach harter Bremszone "
+                                            "(Weber: vorn mehr Zugstufe)",
+                                            "understeer right after hard braking "
+                                            "(Weber: more front rebound)",
+                                            chassis))
+                else:
+                    # Weber: mittel/niedriges Tempo -> vorn weniger
+                    # Druckstufe, vorn mehr Sturz
+                    out.append(_step_advice(rule, sev, "damper_front_bump", -1, "weicher", "softer",
+                                            "Untersteuern beim Einlenken ohne Bremszone "
+                                            "(Weber: vorn weniger Druckstufe)",
+                                            "understeer on entry without braking "
+                                            "(Weber: less front bump)",
+                                            chassis))
+                    out.append(_step_advice(rule, sev, "camber_front", -1, "negativer", "more negative",
+                                            "Untersteuern beim Einlenken (Weber: vorn mehr Sturz)",
+                                            "understeer on entry (Weber: more front camber)",
+                                            chassis))
+            elif band == "fast":
                 out.append(_step_advice(rule, sev, "wing_front", +1, "höher", "higher",
                                         "Untersteuern in Schnellkurven (Gierraten-Messung) — Abtrieb vorn fehlt",
                                         "understeer in fast corners (yaw-rate measurement) — front downforce missing",
+                                        chassis))
+            elif "front" in roll_axles:
+                # Weber: Mitte + Front rollt stark -> Stabi vorn HAERTER
+                out.append(_step_advice(rule, sev, "arb_front", +1, "härter", "stiffer",
+                                        "Untersteuern in der Mitte bei starkem Front-Roll "
+                                        "(Weber: Stabi vorne härter statt weicher)",
+                                        "mid-corner understeer with heavy front roll "
+                                        "(Weber: stiffer front ARB, not softer)",
                                         chassis))
             else:
                 out.append(_step_advice(rule, sev, "arb_front", -1, "weicher", "softer",
@@ -254,16 +348,50 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
                                         "understeer on corner entry (yaw-rate measurement)",
                                         chassis))
         elif rule == "balance_oversteer":
-            # 1.1.0: Heck begrenzt — mechanisch, in Schnellkurven zusätzlich Aero
-            out.append(_step_advice(rule, sev, "arb_rear", -1, "weicher", "softer",
-                                    "Übersteuern des Hecks (Gierraten-/Gegenlenk-Messung)",
-                                    "rear oversteer (yaw-rate/countersteer measurement)",
-                                    chassis))
-            if data.get("band") == "fast":
-                out.append(_step_advice(rule, sev, "wing_rear", +1, "höher", "higher",
-                                        "Übersteuern in Schnellkurven — Abtrieb hinten fehlt",
-                                        "oversteer in fast corners — rear downforce missing",
+            # 0.3.x Weber-Matrix (Vorgehensweise bei Übersteuern):
+            # phase entscheidet — Eingang: Druckstufen, Mitte: Stabi
+            # (härter bei Roll, sonst weicher), Ausgang: hinten mehr
+            # Einfederung beim Gas zulassen.
+            phase = data.get("phase", "mid")
+            if phase == "entry":
+                out.append(_step_advice(rule, sev, "damper_front_bump", -1, "weicher", "softer",
+                                        "Übersteuern beim Einlenken (Weber: vorn weniger Druckstufe)",
+                                        "oversteer on entry (Weber: less front bump)",
                                         chassis))
+                out.append(_step_advice(rule, sev, "damper_rear_bump", +1, "härter", "stiffer",
+                                        "Übersteuern beim Einlenken (Weber: hinten mehr Druckstufe)",
+                                        "oversteer on entry (Weber: more rear bump)",
+                                        chassis))
+            elif phase == "exit":
+                out.append(_step_advice(rule, sev, "arb_rear", -1, "weicher", "softer",
+                                        "Traktions-Übersteuern am Ausgang "
+                                        "(Weber: hinten mehr Einfederung beim Gas zulassen)",
+                                        "traction oversteer on exit "
+                                        "(Weber: allow more rear travel under power)",
+                                        chassis))
+                out.append(_step_advice(rule, sev, "damper_rear_bump", -1, "weicher", "softer",
+                                        "Traktions-Übersteuern am Ausgang (Lowspeed-Druck hinten)",
+                                        "traction oversteer on exit (rear low-speed bump)",
+                                        chassis))
+            else:
+                if "rear" in roll_axles:
+                    # Weber: Mitte + Heck rollt stark -> Stabi hinten HAERTER
+                    out.append(_step_advice(rule, sev, "arb_rear", +1, "härter", "stiffer",
+                                            "Übersteuern in der Mitte bei starkem Heck-Roll "
+                                            "(Weber: Stabi hinten härter statt weicher)",
+                                            "mid-corner oversteer with heavy rear roll "
+                                            "(Weber: stiffer rear ARB, not softer)",
+                                            chassis))
+                else:
+                    out.append(_step_advice(rule, sev, "arb_rear", -1, "weicher", "softer",
+                                            "Übersteuern des Hecks (Gierraten-/Gegenlenk-Messung)",
+                                            "rear oversteer (yaw-rate/countersteer measurement)",
+                                            chassis))
+                if data.get("band") == "fast":
+                    out.append(_step_advice(rule, sev, "wing_rear", +1, "höher", "higher",
+                                            "Übersteuern in Schnellkurven — Abtrieb hinten fehlt",
+                                            "oversteer in fast corners — rear downforce missing",
+                                            chassis))
         elif rule == "wheel_temp_trend":
             # Band 5: Stint-Verlauf — Achse ueber Fenster UND steigend
             # (Druck zu niedrig) bzw. erreicht Fenster nie (Druck zu hoch).
@@ -392,16 +520,21 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
         uniq.append(a)
 
     # Setup-Leitfaden: Abstimm-Reihenfolge (Druck -> ARB -> Bremsbalance ->
-    # Feinschliff). Stabil sortiert: gleiche Prioritaet behaelt die
-    # Fundstellen-Reihenfolge (high -> low) bei.
+    # Dämpfer -> Feinschliff). Stabil sortiert: gleiche Prioritaet behaelt die
+    # Fundstellen-Reihenfolge (high -> low) bei. Dämpfer (0.3.x Weber:
+    # Zugstufe zuerst, Lowspeed-Druck fürs Einlenken) stehen nach der
+    # Bremsbalance — Zugstufen-Advice taucht damit vor Druckstufen auf.
     FIELD_ORDER = {
         "pressure_front": 0, "pressure_rear": 0,   # 1. Reifendruck
         "arb_front": 1, "arb_rear": 1,             # 2. Stabilisatoren
         "brake_bias": 2,                           # 3. Bremsbalance
-        "camber_front": 3, "camber_rear": 3,       # Feinschliff ab hier
-        "wing_front": 4, "wing_rear": 4,
-        "ride_height_front": 5, "ride_height_rear": 5,
-        "tc": 6, "abs": 6,
+        "damper_front_rebound": 3, "damper_rear_rebound": 3,   # 4. Dämpfer
+        "damper_front_bump": 3, "damper_rear_bump": 3,
+        "camber_front": 4, "camber_rear": 4,       # Feinschliff ab hier
+        "wing_front": 5, "wing_rear": 5,
+        "ride_height_front": 6, "ride_height_rear": 6,
+        "tc": 7, "abs": 7,
+        "toe_rear": 8,
     }
 
     def _prio(item):

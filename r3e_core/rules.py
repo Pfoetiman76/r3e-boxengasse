@@ -155,6 +155,16 @@ class Ctx:
     balance_os_r: float = 0.10          # rad/s Gierrate über kinematischer -> Übersteuern
     balance_axle_wear_spread: float = 0.05   # Rest-Grip-Differenz Vorder-/Hinterachse
     balance_side_wear_spread: float = 0.04   # Rest-Grip-Differenz links/rechts je Achse
+    # 0.3.x Weber-Umbau ("Fahrdynamik in Perfektion"): Kurvenausgang
+    # (Traktionsphase) und Roll-Erkennung als eigene Befundklassen.
+    balance_exit_share: float = 0.30     # Anteil am Kurvenende, der als Ausgang gilt
+    balance_throttle_min: float = 0.5    # Gaspedal ab dem die Traktionsphase zaehlt
+    balance_entry_glong: float = -0.5    # Laengs-g vor der Kurve = "harte Bremszone"
+    balance_entry_lookback: int = 30     # Samples Rueckblick vor Kurvenbeginn (50 Hz: 0,6 s)
+    balance_exit_yaw_g: float = 0.06     # rad/s Gierrate ueber kinematisch im Ausgang
+    balance_exit_min_samples: int = 3    # Samples Gierrate-Ueberschuss je Kurve
+    balance_roll_mm: float = 12.0        # Roll-Ueberhang aussen-innen (mm) ueber Geraden-Basis
+    balance_roll_min_samples: int = 40   # Mindestsamples je Achse fuer Roll-Befund
     # 1.7.1: gelernte Reifenfenster je Achse aus der Profil-Datenbank
     # (profile.py): {"front": (lo, hi), "rear": (lo, hi), "sessions": N}.
     # Setzt die GUI vor analyze(); ueberschreibt hier das Festfenster.

@@ -123,6 +123,10 @@ class Corner:
         self.mid_n = 0
         self.countersteer = 0      # Samples Lenkrad gegen Gierrichtung
         self.samples = 0
+        # 0.3.x Weber-Umbau: Kurvenausgang (Traktionsphase) + Bremszonen-Eingang
+        self.entry_brake = False   # Kurve direkt nach harter Bremszone
+        self.exit_os = 0           # Ausgangs-Samples: Gierrate ueber kinematisch unter Gas
+        self.exit_steer_per_g = None   # Lenkaufwand pro g in der Traktionsphase
 
 
 def _trimmed_mean(vals, trim=0.2):
@@ -179,6 +183,7 @@ def extract_corners(session, ctx):
         mid_spg = []
         mid_steer = []
         mid_r = []
+        exit_spg = []
         prev_steer = None
         for i in range(i0, i1):
             g = _num(glat[i])
@@ -211,12 +216,32 @@ def extract_corners(session, ctx):
             # Gegenlenken: Lenkrad gegen die aktuelle Gierrichtung
             if r is not None and _sign(st) != 0 and _sign(st) == -_sign(r) and ag >= 0.5:
                 c.countersteer += 1
+            # 0.3.x Weber: Ausgang = letzte balance_exit_share der Kurve,
+            # Traktionsphase unter Gas — Gierrate ueber kinematisch dort
+            # ist Traktions-Uebersteuern, hoher Lenkaufwand unter Gas
+            # Traktions-Untersteuern (v.a. Fronttriehler).
+            if (i - i0) >= (i1 - i0) * (1.0 - ctx.balance_exit_share):
+                th = _num(throttle[i]) if i < len(throttle) else None
+                if th is not None and th >= ctx.balance_throttle_min and ag >= 0.5:
+                    exit_spg.append(spg)
+                    if r is not None:
+                        wk = g * G_MS / (v / 3.6)
+                        if r - wk > ctx.balance_exit_yaw_g:
+                            c.exit_os += 1
             prev_steer = st
+        # 0.3.x Weber: lag der Kurveneingang direkt nach einer harten
+        # Bremszone? (Rueckblick vor dem Kurvenbeginn.)
+        for j in range(max(0, i0 - ctx.balance_entry_lookback), i0):
+            lg = _num(glong[j])
+            if lg is not None and lg < ctx.balance_entry_glong:
+                c.entry_brake = True
+                break
         c.entry_steer_per_g = _trimmed_mean(entry_spg)
         c.mid_steer_per_g = _trimmed_mean(mid_spg)
         c.mid_steer_deg = _trimmed_mean(mid_steer)
         c.mid_r = _trimmed_mean(mid_r)
         c.mid_n = len(mid_r)
+        c.exit_steer_per_g = _trimmed_mean(exit_spg)
         if c.samples >= ctx.balance_min_samples:
             corners.append(c)
     return corners
@@ -285,7 +310,7 @@ def analyze_balance(session, ctx):
              "en": f"{BAND_LABELS_EN[b]}: front axle is pushing ({len(cs)} corners, {reason_txt})."},
             [{"de": "Frontflügel eine Stufe hoch (Schnellkurven) bzw. Stabi vorne eine Stufe weicher (Langsamkurven).",
               "en": "Raise front wing one step (fast corners) or soften front ARB (slow corners)."}],
-            data={"band": b, "corners": len(cs),
+            data={"band": b, "phase": "mid", "corners": len(cs),
                   "mean_steer_per_g": round(s["mean_spg"], 1) if s["mean_spg"] else None,
                   "worst_corner_km": worst.apex_dist}))
     for b in bands:
@@ -310,12 +335,78 @@ def analyze_balance(session, ctx):
                        f"the rear is the limiting end."},
                 [{"de": "Heckflügel eine Stufe hoch bzw. Stabi hinten eine Stufe weicher.",
                   "en": "Raise rear wing one step or soften the rear ARB."}],
-                data={"band": b, "corners": len(cs), "os_corners": len(cs_os),
+                data={"band": b, "phase": "mid", "corners": len(cs), "os_corners": len(cs_os),
                       "countersteer_corners": len(cs_cs),
                       "worst_corner_km": worst.apex_dist}))
 
+    # --- 0.3.x Weber-Umbau: Kurvenphasen (Eingang / Ausgang) ---
+    # Weber, "Fahrdynamik in Perfektion": Eingang, Mitte und Ausgang
+    # brauchen unterschiedliche Stellhebel. Die Mitte-Findings oben
+    # tragen bereits phase="mid"; hier kommen Eingang und Ausgang.
+    for b in bands:
+        cs = by_band[b]
+        # Eingangs-Untersteuern: ueberhohter Lenkaufwand waehrend g_lat
+        # sich aufbaut, gegen die Median-Einlenk-Basislinie des Bands
+        # (Median statt Mittelwert: Ausreisser-Kurven blaesen den
+        # Schwellwert sonst selbst hoch).
+        entries = [c for c in cs if c.entry_steer_per_g]
+        if len(entries) >= 2:
+            med_e = sorted(c.entry_steer_per_g for c in entries)[len(entries) // 2]
+            floor = max(med_e, 0.2)
+            outs = [c for c in entries if c.entry_steer_per_g > 1.5 * floor]
+            if len(outs) >= 2 and len(outs) >= 0.25 * len(entries):
+                braked = [c for c in outs if c.entry_brake]
+                after_brake = len(braked) >= max(1, len(outs) // 2)
+                worst = max(outs, key=lambda c: c.entry_steer_per_g)
+                out.append(Finding(
+                    "balance_understeer", "handling", "medium",
+                    {"de": f"{BAND_LABELS_DE[b]}: Front schiebt beim Einlenken ({len(outs)} von {len(entries)} Kurven"
+                           + (" direkt nach harter Bremszone" if after_brake else "") + ").",
+                     "en": f"{BAND_LABELS_EN[b]}: front pushes on corner entry ({len(outs)} of {len(entries)} corners"
+                           + (" right after hard braking" if after_brake else "") + ")."},
+                    [{"de": "Weber: Eingang nach Bremszone → Zugstufe vorn; sonst Druckstufe vorn runter.",
+                      "en": "Weber: entry after braking → front rebound; otherwise less front bump."}],
+                    data={"band": b, "phase": "entry", "entry_brake": after_brake,
+                          "corners": len(outs),
+                          "median_entry_steer_per_g": round(med_e, 1),
+                          "worst_corner_km": worst.apex_dist}))
+        # Ausgangs-Untersteuern: hoher Lenkaufwand unter Gas
+        # (Traktions-Untersteuern, v.a. Fronttriebler).
+        base = baseline[b]
+        if base and base > 0.2:
+            usx = [c for c in cs if c.exit_steer_per_g and c.exit_steer_per_g > 1.5 * base]
+            if len(usx) >= 2 and len(usx) >= 0.25 * max(len(cs), 1):
+                worst = max(usx, key=lambda c: c.exit_steer_per_g)
+                out.append(Finding(
+                    "balance_understeer", "handling", "medium",
+                    {"de": f"{BAND_LABELS_DE[b]}: Front schiebt unter Gas am Kurvenausgang "
+                           f"({len(usx)} von {len(cs)} Kurven) — Traktions-Untersteuern.",
+                     "en": f"{BAND_LABELS_EN[b]}: front pushes under power on corner exit "
+                           f"({len(usx)} of {len(cs)} corners) — traction understeer."},
+                    [{"de": "Weber: Ausgang → Zugstufe vorn; Fronttriebler zusätzlich Nachspur hinten.",
+                      "en": "Weber: exit → front rebound; FWD additionally rear toe-in."}],
+                    data={"band": b, "phase": "exit", "corners": len(usx),
+                          "worst_corner_km": worst.apex_dist}))
+        # Ausgangs-Uebersteuern: Gierrate ueber kinematisch unter Gas.
+        exits = [c for c in cs if c.exit_os >= ctx.balance_exit_min_samples]
+        if len(exits) >= 2 and len(exits) >= 0.25 * max(len(cs), 1):
+            worst = max(exits, key=lambda c: c.exit_os)
+            out.append(Finding(
+                "balance_oversteer", "handling", "medium",
+                {"de": f"{BAND_LABELS_DE[b]}: Heck bricht unter Gas am Kurvenausgang "
+                       f"({len(exits)} von {len(cs)} Kurven) — Traktions-Uebersteuern.",
+                 "en": f"{BAND_LABELS_EN[b]}: rear steps out under power on corner exit "
+                       f"({len(exits)} of {len(cs)} corners) — traction oversteer."},
+                [{"de": "Weber: Ausgang → hinten mehr Einfederung beim Gas zulassen.",
+                  "en": "Weber: exit → allow more rear travel under power."}],
+                data={"band": b, "phase": "exit", "corners": len(cs),
+                      "os_corners": len(exits), "worst_corner_km": worst.apex_dist}))
+
     # Reifen: Rest-Grip-Spreizung (R3E: 1.0 = frisch) auf den letzten Runden
     out.extend(_grip_findings(session, ctx))
+    # 0.3.x Weber: Roll-Erkennung (Federweg-Spreizung aussen/innen
+    # gegen die Geraden-Basis) — koppelt in der Advice mit der Balance.
+    out.extend(_roll_findings(session, ctx))
     return out
 
 
@@ -388,4 +479,60 @@ def _grip_findings(session, ctx):
                        f"or lower pressure there by 0.1 bar."}],
                 data={"axle": axle, "left": round(vals[left], 3), "right": round(vals[right], 3),
                       "lower": low_en}))
+    return out
+
+def _roll_findings(session, ctx):
+    """0.3.x Weber: Roll-Befund je Achse aus der Federweg-Spreizung.
+
+    Proxy fuer den Rollwinkel: Differenz des Federwegs aussen/innen
+    (susp_travel links/rechts) in den Kurvensamples gegen die Basis auf
+    Geraden (Restlasten/Vorspannung fallen so raus). Rollt eine Achse
+    deutlich mehr als im Geradeaus-Zustand, ist das der Weber-Fall
+    "rollt stark" -> Stabi an dieser Achse HAERTER statt weicher.
+    Fehlen die susp_travel-Kanaele, bleibt die Liste leer und die
+    Advice nutzt die generische Balance-Logik weiter.
+    """
+    from .rules import Finding
+
+    axles = (("front", "fl", "fr"), ("rear", "rl", "rr"))
+    need = ("speed", "g_lat") + tuple(f"susp_travel_{c}" for _, l, r in axles for c in (l, r))
+    if not all(session.has(k) for k in need):
+        return []
+    speed = session.col("speed")
+    glat = session.col("g_lat")
+    cols = {a: (session.col(f"susp_travel_{l}"), session.col(f"susp_travel_{r}"))
+            for a, l, r in axles}
+    n = min(len(speed), len(glat))
+    straight = {a: [] for a, _, _ in axles}
+    corner = {a: [] for a, _, _ in axles}
+    for i in range(n):
+        s, g = _num(speed[i]), _num(glat[i])
+        if s is None or g is None or s < ctx.min_speed:
+            continue
+        target = corner if abs(g) >= ctx.balance_corner_g else straight
+        for a, _, _ in axles:
+            tl, tr = cols[a]
+            v1 = _num(tl[i]) if i < len(tl) else None
+            v2 = _num(tr[i]) if i < len(tr) else None
+            if v1 is None or v2 is None:
+                continue
+            target[a].append(abs(v1 - v2))
+    out = []
+    for a, lbl_de, lbl_en in (("front", "Vorderachse", "front axle"),
+                              ("rear", "Hinterachse", "rear axle")):
+        sc, cc = straight[a], corner[a]
+        if len(sc) < ctx.balance_roll_min_samples or len(cc) < ctx.balance_roll_min_samples:
+            continue
+        base = sum(sc) / len(sc)
+        roll = (sum(cc) / len(cc)) - base
+        if roll > ctx.balance_roll_mm:
+            out.append(Finding(
+                "chassis_roll", "suspension", "medium",
+                {"de": f"{lbl_de} rollt in Kurven stark: Federweg-Spreizung außen/innen im Schnitt "
+                       f"{roll:.1f} mm über der Geraden-Basis ({base:.1f} mm) — Weber-Fall „rollt stark“.",
+                 "en": f"{lbl_en} rolls heavily in corners: suspension travel split averages "
+                       f"{roll:.1f} mm above the straight-line baseline ({base:.1f} mm) — Weber's heavy-roll case."},
+                [{"de": "Wirkt mit der Balance-Advice zusammen: Bei Roll wird der Stabi dieser Achse härter empfohlen.",
+                  "en": "Couples with the balance advice: with heavy roll the ARB on this axle is recommended stiffer."}],
+                data={"axle": a, "roll_mm": round(roll, 1), "baseline_mm": round(base, 1)}))
     return out
