@@ -1,5 +1,7 @@
 from dataclasses import dataclass, field
 
+from .analysis_extra import gg_points, gg_stats, wheel_temp_stint
+
 CORNERS = ("fl", "fr", "rl", "rr")
 TYRE_IDEAL = (75.0, 100.0)
 
@@ -545,7 +547,138 @@ def rule_aero(session, ctx):
     return out
 
 
-RULES = [rule_tyre_temps, rule_handling, rule_aero, rule_brakes, rule_ride_height, rule_consistency]
+def rule_wheel_temp_detail(session, ctx):
+    """Band-5-Datenanalyse als Setup-Regel: Stint-Verlauf je Rad.
+
+    Schärfer als der Achs-Durchschnitt der letzten Runden
+    (rule_tyre_temps):
+      * Stint-Trend: Liegt eine Achse am Ende UEBER dem Fenster und
+        steigt weiter, arbeitet der Reifen zu viel -> Druck zu niedrig.
+        Liegt sie deutlich UNTER dem Fenster und kommt nicht an ->
+        Druck zu hoch / Reifen erreicht Arbeitsbereich nie.
+      * Seiten-Spreizung je Achse: Ein Rad deutlich heisser als sein
+        Partner = Lastverschiebung/Streckengeometrie (Hinweis, R3E hat
+        Sturz/Druck nicht pro Seite einstellbar).
+    """
+    out = []
+    wd = wheel_temp_stint(session)
+    if not wd or not wd.get("series"):
+        return out
+    series = wd["series"]
+    n = max((len(v) for v in series.values()), default=0)
+    if n < 20:
+        return out
+    vehicle = (getattr(ctx, "vehicle", "") or "").lower()
+    window = tyre_window(vehicle)
+    learned = getattr(ctx, "tyre_windows", None) or {}
+    for axle, l, r, lbl_de, lbl_en in (
+            ("front", "fl", "fr", "Vorderachse", "front axle"),
+            ("rear", "rl", "rr", "Hinterachse", "rear axle")):
+        sl, sr = series.get(l), series.get(r)
+        if not sl or not sr:
+            continue
+        axle_series = []
+        for a, b in zip(sl, sr):
+            axle_series.append((a + b) / 2 if (a is not None and b is not None) else None)
+        vals = [v for v in axle_series if v is not None]
+        if len(vals) < 20:
+            continue
+        end_avg = sum(vals[int(len(vals) * 0.75):]) / max(len(vals) - int(len(vals) * 0.75), 1)
+        v60 = vals[int(len(vals) * 0.6)]
+        rise = end_avg - v60
+        win = learned.get(axle) or window
+        if end_avg > win[1] and rise > 2.0:
+            _kpa = kpa_for_deviation(end_avg - win[1])
+            out.append(Finding(
+                "wheel_temp_trend", "tyres", "medium",
+                {"de": f"{lbl_de} über Fenster UND steigt weiter (Ø {end_avg:.1f} °C am Stint-Ende, "
+                       f"Ziel {win[0]:.0f}–{win[1]:.0f} °C, +{rise:.1f} °C über die letzten Runden) — "
+                       f"Reifen arbeitet zu viel, Druck zu niedrig.",
+                 "en": f"{lbl_en} above target and still rising (avg {end_avg:.1f} °C at stint end, "
+                       f"target {win[0]:.0f}–{win[1]:.0f} °C, +{rise:.1f} °C over the last laps) — "
+                       f"tyre overworked, pressure too low."},
+                [{"de": f"Reifendruck {axle} um {_kpa} kPa erhöhen.",
+                  "en": f"Raise {axle} tyre pressure by {_kpa} kPa."}],
+                data={"axle": axle, "direction": "hot", "end_avg": round(end_avg, 1),
+                      "window": [round(win[0], 1), round(win[1], 1)],
+                      "rise": round(rise, 1), "kpa": _kpa}))
+        elif end_avg < win[0] - 3.0 and rise <= 2.0:
+            _kpa = kpa_for_deviation(win[0] - end_avg)
+            out.append(Finding(
+                "wheel_temp_trend", "tyres", "medium",
+                {"de": f"{lbl_de} kommt ins Ziel-Fenster ({win[0]:.0f}–{win[1]:.0f} °C) nicht "
+                       f"(Ø {end_avg:.1f} °C am Stint-Ende) — Druck zu hoch oder Reifen ungenutzt.",
+                 "en": f"{lbl_en} never reaches the target window ({win[0]:.0f}–{win[1]:.0f} °C) "
+                       f"(avg {end_avg:.1f} °C at stint end) — pressure too high or tyre unused."},
+                [{"de": f"Reifendruck {axle} um {_kpa} kPa senken.",
+                  "en": f"Lower {axle} tyre pressure by {_kpa} kPa."}],
+                data={"axle": axle, "direction": "cold", "end_avg": round(end_avg, 1),
+                      "window": [round(win[0], 1), round(win[1], 1)],
+                      "rise": round(rise, 1), "kpa": _kpa}))
+        # Seiten-Spreizung je Achse (letzte 30 %)
+        diffs = []
+        for i in range(int(n * 0.7), n):
+            a, b = sl[i], sr[i]
+            if a is not None and b is not None:
+                diffs.append(a - b)
+        if diffs:
+            mean_diff = sum(diffs) / len(diffs)
+            if abs(mean_diff) > 8.0:
+                hot_de = "linken" if mean_diff > 0 else "rechten"
+                hot_en = "left" if mean_diff > 0 else "right"
+                out.append(Finding(
+                    "wheel_side_hot", "tyres", "low",
+                    {"de": f"Ein Rad der {lbl_de} deutlich heißer ({abs(mean_diff):.1f} °C Ø-Spreizung, "
+                           f"{hot_de} Seite) — Lastverschiebung/Streckengeometrie; Sturz und Druck sind "
+                           f"in R3E nur pro Achse einstellbar, kein direkter Setup-Hebel.",
+                     "en": f"One {lbl_en} wheel much hotter ({abs(mean_diff):.1f} °C avg split, {hot_en} side) "
+                           f"— load shift/track geometry; camber and pressure are per-axle only in R3E, "
+                           f"no direct setup lever."},
+                    [{"de": "Hinweis, keine Setup-Änderung nötig.",
+                      "en": "Informational, no setup change needed."}],
+                    data={"axle": axle, "side": "left" if mean_diff > 0 else "right",
+                          "spread": round(abs(mean_diff), 1)}))
+    return out
+
+
+def rule_gg_usage(session, ctx):
+    """Band-5-g-g-Diagramm als Regel: Fahrer- von Setup-Befunden trennen.
+
+    * Bremsverzögerung weit unter Querg-Potenzial -> Fahrer-Befund
+      (später/härter bremsen), KEIN Setup-Fehler — bewusst ohne
+      Setup-Vorschlag, damit der Coach nicht am Auto "repariert",
+      was der Fahrer noch nicht abruft.
+    * Kaum Zeit am Grip-Limit -> Hinweis (Übergrip da, mehr trauen).
+    """
+    out = []
+    stats = gg_stats(gg_points(session))
+    if not stats:
+        return out
+    ml, mb = stats["max_lat_g"], stats["max_brake_g"]
+    if ml >= 1.0 and mb < 0.75 * ml:
+        out.append(Finding(
+            "gg_brake_margin", "driver", "medium",
+            {"de": f"Bremsverzögerung ({mb:.2f} g) deutlich unter dem Querg-Potenzial "
+                   f"({ml:.2f} g) — später und härter bremsen (Fahrer-Befund, kein Setup-Fehler).",
+             "en": f"Peak deceleration ({mb:.2f} g) well below the lateral potential "
+                   f"({ml:.2f} g) — brake later and harder (driver finding, not a setup issue)."},
+            [],
+            data={"max_brake_g": mb, "max_lat_g": ml}))
+    if stats["near_limit_pct"] < 5.0 and stats["max_radius_g"] >= 0.8:
+        out.append(Finding(
+            "gg_limit_usage", "driver", "low",
+            {"de": f"Nur {stats['near_limit_pct']:.0f} % der Zeit über 90 % des Grip-Radius — "
+                   f"Übergrip vorhanden, mehr ausnutzen (Hinweis).",
+             "en": f"Only {stats['near_limit_pct']:.0f} % of time above 90 % of the grip radius — "
+                   f"grip in reserve, use it (informational)."},
+            [],
+            data={"near_limit_pct": stats["near_limit_pct"],
+                  "max_radius_g": stats["max_radius_g"]}))
+    return out
+
+
+RULES = [rule_tyre_temps, rule_handling, rule_aero, rule_brakes, rule_ride_height,
+         rule_consistency, rule_wheel_temp_detail, rule_gg_usage]
 SEVERITY_ORDER = {"high": 0, "medium": 1, "low": 2}
 
 

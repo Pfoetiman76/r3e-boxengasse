@@ -69,6 +69,54 @@ def test_missing_channels():
     assert "Keine" in gg_summary_de(None)
 
 
+def _session_gg_wheel(n=4000):
+    import math
+    def ramp(end):
+        return [40.0 + (end - 40.0) * (i / n) for i in range(n)]
+    cols = {
+        "g_lat": [round(1.4 * math.sin(i / 50.0), 3) for i in range(n)],
+        "g_long": [round(0.6 if i % 400 < 100 else (-0.7 if i % 400 < 200 else 0.2), 3) for i in range(n)],
+        "speed": [120.0] * n,
+        "tyre_temp_fl": ramp(120), "tyre_temp_fr": [v - 9 for v in ramp(120)],
+        "tyre_temp_rl": ramp(75), "tyre_temp_rr": ramp(75),
+    }
+    return _Session(cols)
+
+
+def test_rule_wheel_temp_detail_hot_trend_and_side():
+    from r3e_core.rules import rule_wheel_temp_detail, Ctx
+    findings = rule_wheel_temp_detail(_session_gg_wheel(), Ctx())
+    assert any(f.rule == "wheel_temp_trend" and f.data["direction"] == "hot"
+               and f.data["axle"] == "front" for f in findings)
+    assert any(f.rule == "wheel_side_hot" and f.data["axle"] == "front" for f in findings)
+
+
+def test_rule_wheel_temp_detail_cold_flat():
+    from r3e_core.rules import rule_wheel_temp_detail, Ctx
+    s = _session_gg_wheel()
+    flat = [50.0] * len(s.cols["g_lat"])
+    for c in ("tyre_temp_fl", "tyre_temp_fr", "tyre_temp_rl", "tyre_temp_rr"):
+        s.cols[c] = list(flat)
+    findings = rule_wheel_temp_detail(s, Ctx())
+    assert any(f.rule == "wheel_temp_trend" and f.data["direction"] == "cold" for f in findings)
+
+
+def test_rule_gg_usage_brake_margin():
+    from r3e_core.rules import rule_gg_usage, Ctx
+    findings = rule_gg_usage(_session_gg_wheel(), Ctx())
+    assert any(f.rule == "gg_brake_margin" for f in findings)
+
+
+def test_advice_wheel_temp_trend_and_no_gg_advice():
+    from r3e_core.rules import rule_wheel_temp_detail, rule_gg_usage, Ctx
+    from r3e_core.advice import build_advice
+    findings = rule_wheel_temp_detail(_session_gg_wheel(), Ctx()) + rule_gg_usage(_session_gg_wheel(), Ctx())
+    out = build_advice(findings, chassis={}, tires={"pressure_front": 1.9})
+    assert any(a["field"] == "pressure_front" and "erhöhen" in a["text"]["de"] for a in out)
+    # g-g-Fundstellen sind Fahrer-Befunde: niemals Setup-Advice
+    assert not [a for a in out if str(a.get("rule", "")).startswith("gg_")]
+
+
 if __name__ == "__main__":
     for name, fn in sorted({k: v for k, v in list(globals().items())
                             if k.startswith("test_") and callable(v)}.items()):

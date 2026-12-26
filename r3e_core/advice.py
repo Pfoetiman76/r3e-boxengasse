@@ -264,6 +264,23 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
                                         "Übersteuern in Schnellkurven — Abtrieb hinten fehlt",
                                         "oversteer in fast corners — rear downforce missing",
                                         chassis))
+        elif rule == "wheel_temp_trend":
+            # Band 5: Stint-Verlauf — Achse ueber Fenster UND steigend
+            # (Druck zu niedrig) bzw. erreicht Fenster nie (Druck zu hoch).
+            # kPa hat rules bereits aus der Abweichung berechnet.
+            axle = data.get("axle", "front")
+            field = "pressure_front" if axle == "front" else "pressure_rear"
+            direction = data.get("direction", "hot")
+            _given = _num(data.get("kpa"))
+            kpa = int(_given) if (_given is not None and _given > 0) else 10
+            delta = (kpa / 100.0) if direction == "hot" else -(kpa / 100.0)
+            reason_de = ("Temperatur steigt am Stint-Ende weiter über das Zielfenster"
+                         if direction == "hot" else
+                         "Reifen erreicht das Zielfenster über den Stint nicht")
+            reason_en = ("temperature keeps climbing past the target window at stint end"
+                         if direction == "hot" else
+                         "tyre never reaches the target window over the stint")
+            out.append(_delta_advice(rule, sev, field, delta, reason_de, reason_en, tires))
         elif rule == "tire_wear_axle":
             # 1.1.0: Achs-Verschleiß aus Rest-Grip — Balance-Arbeit lenken
             direction = data.get("direction", "front")
