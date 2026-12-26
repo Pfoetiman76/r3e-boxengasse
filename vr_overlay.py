@@ -85,30 +85,53 @@ _FILE_MAP_ALL_ACCESS = 0xF001F
 
 DEFAULTS = {
     "enabled": False,
-    "show_frame": True,       # schraffierter Leinwand-Rahmen (Diagnose-Tafel)
-    "vr_width_m": 1.6,        # Breite des VIRTUELLEN Bildschirms in Metern
-    "vr_height_m": 0.35,      # Hoehe ueber dem Blickpunkt (Regler)
-    "vr_dist_m": 1.2,         # Grund-Abstand vor dem Fahrer (Regler, positiv)
+    "show_frame": False,      # 0.3.1.1: wie PitBoss (Rahmen nur zur Diagnose)
+    "vr_width_m": 1.2,        # 0.3.1.1: PitBoss-Layout (vorher 1.6)
+    "vr_height_m": 0.0,       # 0.3.1.1: PitBoss-Layout (vorher 0.35)
+    "vr_dist_m": 0.6,         # 0.3.1.1: PitBoss-Layout (vorher 1.2)
     "vr_opacity": 100,        # globale Deckkraft in Prozent (Regler)
-    "vr_backdrop": 60,        # dunkler Hintergrund hinter jedem Overlay
+    "vr_backdrop": 0,         # dunkler Hintergrund hinter jedem Overlay
                               # in Prozent (0 = aus); hebt die Schrift in
                               # der VR vom Rennbild ab (0.4.0.3)
     "vr_hidden": [],          # Overlay-Klassen "nur Monitor" (nicht spiegeln)
-    "vr_vronly": [],          # Overlay-Klassen "nur VR" (am Monitor
+    "vr_vronly": [            # 0.3.1.1: PitBoss-Layout
+        "BlindSpotOverlayWindow",
+        "CoachStrategyWindow",
+        "CornerNameOverlayWindow",
+        "DamageOverlayWindow",
+        "GapLineOverlayWindow",
+        "OverlayWindow",
+        "PitOverlayWindow"],  # Overlay-Klassen "nur VR" (am Monitor
                               # unsichtbar, werden aber gespiegelt)
     "vr_debug": False,        # 0.4.0.4: Diagnose - Magenta-Rahmen auf der
                               # Diagnose-Tafel + Spiegel-Fakten im Live-Log
     "vr_zoom": 1.0,           # 0.4.0.9: VR-Lesbarkeit - Overlays auf der
                               # Tafel vergroessern (1.0 = 1:1 wie Monitor)
-    "vr_gain": 100,           # 0.4.0.10: Overlay-Hintergrund-Deckkraft
+    "vr_gain": 0,             # 0.4.0.10: Overlay-Hintergrund-Deckkraft
                               # in der VR in Prozent (0 = wie Monitor,
                               # 100 = voll deckend); nur das VR-Bild,
                               # die Schrift bleibt immer voll deckend
-    "vr_depth": {},           # 0.4.1.1: per-Overlay-Abstand,
+    "vr_depth": {             # 0.3.1.1: PitBoss-Layout
+        "CornerNameOverlayWindow": 1.1,
+        "BlindSpotOverlayWindow": 0.8,
+        "GapLineOverlayWindow": 1.2,
+        "DamageOverlayWindow": 1.5,
+        "PitOverlayWindow": 2.0,
+        "LapTimeOverlayWindow": 1.4,
+        "OverlayWindow": 1.1,
+        "CoachStrategyWindow": 1.1},  # 0.4.1.1: per-Overlay-Abstand,
                               # Map {Klassenname: Faktor 0.5-2.0}
                               # (nah = groesser und naeher, fern = kleiner
                               # und weiter weg, um die Overlay-Mitte)
-    "vr_tilt": {},            # 0.4.2.0: per-Overlay-Kippung,
+    "vr_tilt": {              # 0.3.1.1: PitBoss-Layout
+        "CornerNameOverlayWindow": [0.0, -15.0],
+        "BlindSpotOverlayWindow": [0.0, 0.0],
+        "GapLineOverlayWindow": [5.0, -40.0],
+        "PitOverlayWindow": [0.0, -55.0],
+        "DamageOverlayWindow": [0.0, -45.0],
+        "LapTimeOverlayWindow": [25.0, -60.0],
+        "OverlayWindow": [0.0, -55.0],
+        "CoachStrategyWindow": [0.0, -40.0]},  # 0.4.2.0: per-Overlay-Kippung,
                               # Map {Klassenname: [pitch_deg, yaw_deg]},
                               # Bereich +-60 Grad, Kippen um die Mitte
 }
@@ -444,14 +467,14 @@ if __name__ == "__main__":
 
     cfg = dict(DEFAULTS)
     qw, qh, px, py, pz, _, _ = board_pose(cfg, 1920, 1080)
-    check("Board: Hoehe folgt Seitenverhaeltnis", abs(qh - 1.6 * 1080 / 1920) < 1e-9, qh)
+    check("Board: Hoehe folgt Seitenverhaeltnis", abs(qh - qw * 1080 / 1920) < 1e-9, qh)
     check("Board: Abstand negativ (vor dem Fahrer)", pz < 0, pz)
 
     ow, _, ox, oy, oz, _, _ = overlay_pose(cfg, 1920, 1080, 960.0, 540.0, 480.0, 270.0)
     check("Overlay-Mitte liegt auf Board-Mitte", abs(ox) < 1e-9 and abs(oy - py) < 1e-9, (ox, oy))
     ow2, _, ox2, _, _, _, _ = overlay_pose(cfg, 1920, 1080, 0.0, 0.0, 480.0, 270.0)
     check("Overlay links aussen: negative X-Position", ox2 < -0.1, ox2)
-    check("Overlay-Groesse folgt Bildschirmanteil", abs(ow - 1.6 * 480 / 1920) < 1e-9, ow)
+    check("Overlay-Groesse folgt Bildschirmanteil", abs(ow - qw * 480 / 1920) < 1e-9, ow)
 
     p, y = tilt_from_config(dict(DEFAULTS, vr_tilt={"X": [30, -45]}), "X")
     check("Kippung Grad -> Radiant", abs(p - math.radians(30)) < 1e-9

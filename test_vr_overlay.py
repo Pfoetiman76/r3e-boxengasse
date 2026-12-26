@@ -117,10 +117,10 @@ def canvas_size_deckel():
 def board_pose_werte():
     """Diagnose-Tafel: Breite aus Regler, Hoehe aus Seitenverhaeltnis."""
     qw, qh, px, py, pz, pitch, yaw = vo.board_pose(dict(vo.DEFAULTS), 1920, 1080)
-    assert abs(qw - 1.6) < 1e-9
-    assert abs(qh - 1.6 * 1080 / 1920) < 1e-9
-    assert px == 0.0 and abs(py - 0.35) < 1e-9
-    assert abs(pz + 1.2) < 1e-9  # Abstand negativ (vor dem Fahrer)
+    assert abs(qw - 1.2) < 1e-9  # 0.3.1.1: PitBoss-Layout
+    assert abs(qh - 1.2 * 1080 / 1920) < 1e-9
+    assert px == 0.0 and abs(py - 0.0) < 1e-9
+    assert abs(pz + 0.6) < 1e-9  # Abstand negativ (vor dem Fahrer)
     assert pitch == 0.0 and yaw == 0.0
 
 
@@ -131,11 +131,11 @@ def overlay_pose_position():
     # Bildmitte -> pos_x 0
     _, _, px, py, _, _, _ = vo.overlay_pose(cfg, 1000, 500, 500.0, 250.0, 10, 5)
     assert abs(px) < 1e-9
-    assert abs(py - 0.35) < 1e-9
+    assert abs(py - 0.0) < 1e-9
     # rechts der Mitte -> pos_x > 0, unterhalb der Mitte -> pos_y < 0
     _, _, px2, py2, _, _, _ = vo.overlay_pose(cfg, 1000, 500, 750.0, 375.0, 10, 5)
     assert px2 > 0
-    assert py2 < 0.35
+    assert py2 < 0.0
 
 
 @case
@@ -191,7 +191,7 @@ def config_roundtrip():
         assert cfg["vr_hidden"] == ["DeltaBoard"]
         assert cfg["vr_vronly"] == ["FuelBoard"]
         assert cfg["vr_tilt"]["FuelBoard"] == [15.0, -10.0]
-        assert cfg["show_frame"] is True  # DEFAULTS bleiben erhalten
+        assert cfg["show_frame"] is False  # 0.3.1.1: DEFAULTS (PitBoss-Layout) bleiben erhalten
         assert cfg["vr_backdrop"] == vo.DEFAULTS["vr_backdrop"]
         # verfaelschte Datei: DEFAULTS ueberleben
         p.write_text("{}", encoding="utf-8")
@@ -231,10 +231,14 @@ def mirror_pose_update():
 @case
 def defaults_v3():
     """0.4.2.0: vr_vronly und vr_tilt sind Teil der DEFAULTS."""
-    assert vo.DEFAULTS.get("vr_vronly") == []
-    assert vo.DEFAULTS.get("vr_tilt") == {}
+    # 0.3.1.1: PitBoss-Layout als DEFAULTS
+    assert vo.DEFAULTS.get("vr_vronly") == ["BlindSpotOverlayWindow", "CoachStrategyWindow",
+        "CornerNameOverlayWindow", "DamageOverlayWindow", "GapLineOverlayWindow",
+        "OverlayWindow", "PitOverlayWindow"]
+    assert vo.DEFAULTS.get("vr_tilt", {}).get("PitOverlayWindow") == [0.0, -55.0]
+    assert vo.DEFAULTS.get("vr_depth", {}).get("PitOverlayWindow") == 2.0
     assert vo.DEFAULTS.get("vr_zoom") == 1.0
-    assert vo.DEFAULTS.get("vr_gain") == 100
+    assert vo.DEFAULTS.get("vr_gain") == 0
 
 
 def main():
