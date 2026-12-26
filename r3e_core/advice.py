@@ -215,7 +215,10 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
         if rule == "understeer":
             out.append(_step_advice(rule, sev, "arb_front", -1, "weicher", "softer",
                                     "Untersteuern in Kurven", "understeer in corners", chassis))
-            out.append(_delta_advice(rule, sev, "brake_bias", +2.0,
+            # Zweit-Hebel Bremsbalance: keine Messgroesse, deshalb nach
+            # Schwere des Befunds staffeln (high -> 3 %, sonst 2 %).
+            _bb = 3.0 if sev == "high" else 2.0
+            out.append(_delta_advice(rule, sev, "brake_bias", +_bb,
                                       "Untersteuern in Kurven", "understeer in corners", chassis))
         elif rule == "oversteer":
             out.append(_step_advice(rule, sev, "arb_rear", -1, "weicher", "softer",
