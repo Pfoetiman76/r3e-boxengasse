@@ -9168,7 +9168,11 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         segs = self.build_segment_summaries_from_rows(lap_samples, lap.lap_number)
         if not segs:
             return None
-        lap_time = self.estimated_lap_time_from_rows(lap_samples, lap.lap_number)
+        # 0.3.1.1-Fix: offizielle Rundenzeit aus ALLEN Zeilen berechnen -
+        # lap_time_previous_self steht erst in der Folgerunde. Mit nur den
+        lap_samples fehlte die Folgerunde und der Fallback lieferte die Zeit
+        der VORRUNDEN (Lap N-1), waehrend Dateiname/Log die richtige Zeit nutzten.
+        lap_time = self.estimated_lap_time_from_rows(source_rows, lap.lap_number)
         meta = {
             "format": "pitboss_r3e_reference_v1",
             "created_at": datetime.now().isoformat(timespec="seconds"),
