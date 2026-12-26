@@ -22,11 +22,11 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QTimer, QUrl, Qt
+from PySide6.QtGui import QDesktopServices, QPainter, QPen, QColor
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QLabel,
-    QPushButton, QPlainTextEdit, QVBoxLayout, QWidget,
+    QPushButton, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from r3e_core.r3e_shared import R3EMemory
@@ -37,6 +37,9 @@ from r3e_core.advice import build_advice
 from r3e_core import profile
 from r3e_core.viewer import load_viewer
 from r3e_core.replay3d import export_replay
+from r3e_core.analysis_extra import (
+    gg_points, gg_stats, gg_summary_de, wheel_temp_stint, wheel_temp_summary_de,
+)
 
 from coach_strategy import CoachHandoff
 
@@ -309,6 +312,133 @@ class AnalyseTab(QWidget):
             self.out.setPlainText(f"Analyse fehlgeschlagen: {exc}")
 
 
+WHEEL_COLORS = {
+    "fl": QColor("#ef4444"), "fr": QColor("#f59e0b"),
+    "rl": QColor("#38bdf8"), "rr": QColor("#a78bfa"),
+}
+WHEEL_NAMES = {"fl": "FL", "fr": "FR", "rl": "RL", "rr": "RR"}
+
+
+class GGPlot(QWidget):
+    """g-g-Diagramm (Querg/Laengsbeschleunigung) als QPainter-Scatter.
+
+    Band-5-Methode: Die Punktwolke zeigt, wie viel des Grip-Bereichs der
+    Fahrer nutzt — kompakter Rand = am Limit gefahren, Lueckengaerten am
+    Rand = ungenutztes Potenzial.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.points = []
+        self.stats = None
+        self.setMinimumHeight(260)
+
+    def set_data(self, points, stats):
+        self.points = points or []
+        self.stats = stats
+        self.update()
+
+    def paintEvent(self, ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = self.width(), self.height()
+        p.fillRect(0, 0, w, h, QColor("#101013"))
+        margin = 24
+        cx, cy = w / 2, h / 2
+        # Skala: 1 g = min(Halbbreite, Halbhoehe) * 0.9 / g_max
+        gmax = 1.0
+        if self.stats:
+            gmax = max(self.stats.get("max_radius_g", 1.0), 1.0) * 1.05
+        scale = (min(cx, cy) - margin) / gmax
+        # Gitter + Achsen
+        p.setPen(QPen(QColor("#2a2a33"), 1))
+        p.drawLine(int(cx), 0, int(cx), h)
+        p.drawLine(0, int(cy), w, int(cy))
+        p.setPen(QPen(QColor("#23232c"), 1, Qt.DashLine))
+        for g in (0.5, 1.0, 1.5, 2.0):
+            if g >= gmax:
+                break
+            p.drawEllipse(int(cx - g * scale), int(cy - g * scale),
+                          int(2 * g * scale), int(2 * g * scale))
+        # Punkte
+        p.setPen(QPen(QColor("#22d3ee")))
+        for la, lo in self.points:
+            x = cx + la * scale
+            y = cy + lo * scale          # Gas oben, Bremse unten
+            p.drawPoint(int(x), int(y))
+        # Beschriftung
+        p.setPen(QPen(QColor("#9ca3af")))
+        p.drawText(6, 14, "g-g (Gas oben, Bremse unten; quer links/rechts)")
+        if self.stats:
+            p.drawText(6, h - 8, gg_summary_de(self.stats))
+        else:
+            p.drawText(6, h - 8, "Keine Daten")
+
+
+class WheelTempPlot(QWidget):
+    """Reifentemperatur je Rad ueber den Stint als QPainter-Verlauf.
+
+    Flaechen unter der Kurve bleiben frei — vier Linien (FL/FR/RL/RR)
+    von links (Start, kalt) nach rechts (Ende), MinMax-Skalierung.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.series = {}
+        self.setMinimumHeight(200)
+
+    def set_data(self, wheel_data):
+        self.series = (wheel_data or {}).get("series") or {}
+        self.update()
+
+    def paintEvent(self, ev):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = self.width(), self.height()
+        p.fillRect(0, 0, w, h, QColor("#101013"))
+        vals = [v for s in self.series.values() for v in s if v is not None]
+        if not vals:
+            p.setPen(QPen(QColor("#9ca3af")))
+            p.drawText(6, 16, "Keine Daten")
+            return
+        vmin, vmax = min(vals), max(vals)
+        span = max(vmax - vmin, 10.0)
+        top, bottom, left = 18, 24, 34
+        def xy(i, v, n):
+            x = left + (w - left - 6) * (i / max(n - 1, 1))
+            y = bottom + (h - top - bottom) * (1 - (v - vmin) / span)
+            return x, y
+        # Gitter + Beschriftung
+        p.setPen(QPen(QColor("#9ca3af")))
+        p.drawText(2, 16, f"{vmax:.0f} °C")
+        p.drawText(2, h - 4, f"{vmin:.0f} °C")
+        for frac in (0.25, 0.5, 0.75):
+            y = int(bottom + (h - top - bottom) * (1 - frac))
+            p.setPen(QPen(QColor("#23232c"), 1, Qt.DashLine))
+            p.drawLine(left, y, w - 6, y)
+        # Linien je Rad
+        for c, series in self.series.items():
+            n = len(series)
+            if n < 2:
+                continue
+            p.setPen(QPen(WHEEL_COLORS.get(c, QColor("#e5e7eb")), 2))
+            prev = None
+            for i, v in enumerate(series):
+                if v is None:
+                    prev = None
+                    continue
+                x, y = xy(i, v, n)
+                if prev is not None:
+                    p.drawLine(int(prev[0]), int(prev[1]), int(x), int(y))
+                prev = (x, y)
+        # Legende
+        lx = left + 2
+        for c, series in self.series.items():
+            p.setPen(QPen(WHEEL_COLORS.get(c, QColor("#e5e7eb"))))
+            p.drawText(lx, 12, WHEEL_NAMES.get(c, c))
+            lx += 26
+
+
 class ViewerTab(QWidget):
     """Runden-Auswahl + 3D-Replay-Export (Runde A vs. schnellste Runde)."""
 
@@ -336,7 +466,23 @@ class ViewerTab(QWidget):
         self.status_label.setWordWrap(True)
         grid.addWidget(self.status_label, 4, 0, 1, 3)
         lay.addWidget(box)
-        lay.setRowStretch(0, 1)
+
+        # Datenanalyse nach Trzesniowski/Eder (Band 5): g-g-Diagramm und
+        # Reifentemperatur-Verlauf je Rad, beides aus dem geladenen Log.
+        ana_box = QGroupBox("Datenanalyse (Band-5-Methoden)")
+        ag = QVBoxLayout(ana_box)
+        self.gg_plot = GGPlot()
+        ag.addWidget(self.gg_plot)
+        self.gg_label = QLabel("g-g-Diagramm: nach Log-Laden automatisch.")
+        self.gg_label.setWordWrap(True)
+        ag.addWidget(self.gg_label)
+        self.wheel_plot = WheelTempPlot()
+        ag.addWidget(self.wheel_plot)
+        self.wheel_label = QLabel("Reifentemperatur je Rad über den Stint.")
+        self.wheel_label.setWordWrap(True)
+        ag.addWidget(self.wheel_label)
+        lay.addWidget(ana_box)
+        lay.setRowStretch(1, 1)
 
     def _pick(self):
         p, _ = QFileDialog.getOpenFileName(
@@ -359,6 +505,21 @@ class ViewerTab(QWidget):
             "Referenz (Runde B): automatisch schnellste gültige Runde "
             + (f"(Runde {best.lap_no}, {best.lap_time:.2f} s)" if best else "— keine"))
         self.status_label.setText(f"{len(self.data.laps)} Runden geladen.")
+        self._load_analytics(p)
+
+    def _load_analytics(self, path):
+        """g-g-Wolke + Reifentemperatur-Stint aus demselben Log (Band 5)."""
+        try:
+            session = session_from_log(path)
+            points = gg_points(session)
+            stats = gg_stats(points)
+            self.gg_plot.set_data(points, stats)
+            self.gg_label.setText(gg_summary_de(stats))
+            wheel = wheel_temp_stint(session)
+            self.wheel_plot.set_data(wheel)
+            self.wheel_label.setText(wheel_temp_summary_de(wheel))
+        except Exception as exc:
+            self.gg_label.setText(f"Datenanalyse fehlgeschlagen: {exc}")
 
     def _export(self):
         if self.data is None or not self.data.laps:
