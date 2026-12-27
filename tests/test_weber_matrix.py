@@ -430,3 +430,25 @@ def test_no_bottoming_near_static():
     from r3e_core.balance import bottoming_findings
     s = _bottoming_session(plateau_mm=62.0)
     assert bottoming_findings(s, Ctx()) == []
+
+
+# ------------------- Reifendruck-Regelkonflikt (0.3.1.3)
+
+def test_no_conflicting_pressure_advice_on_cold_tyres():
+    # Kalte Achse: tyre_temp_window rät +kPa; wheel_temp_trend darf NICHT
+    # gleichzeitig -kPa raten (Marcels 69,3/69,4-°C-Session).
+    from r3e_core import rules as R
+    n = 300
+    cols = {"speed": [120.0] * n, "g_lat": [0.0] * n, "g_long": [0.0] * n,
+            "throttle": [0.5] * n, "brake": [0.0] * n,
+            "tyre_temp_fl": [69.0] * n, "tyre_temp_fr": [69.5] * n,
+            "tyre_temp_rl": [74.0] * n, "tyre_temp_rr": [74.5] * n}
+    s = _Session(cols)
+    out = R.analyze(s, R.Ctx())
+    win = [f for f in out if f.rule == "tyre_temp_window"]
+    trend_cold = [f for f in out if f.rule == "wheel_temp_trend"
+                  and f.data.get("direction") == "cold"]
+    assert any("erhöhen" in a["de"] for f in win for a in f.actions), out
+    for f in trend_cold:
+        assert f.severity == "low", f.data
+        assert not any("senken" in a["de"] for a in f.actions), f.actions

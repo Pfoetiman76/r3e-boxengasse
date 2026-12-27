@@ -617,18 +617,31 @@ def rule_wheel_temp_detail(session, ctx):
                       "window": [round(win[0], 1), round(win[1], 1)],
                       "rise": round(rise, 1), "kpa": _kpa}))
         elif end_avg < win[0] - 3.0 and rise <= 2.0:
-            _kpa = kpa_for_deviation(win[0] - end_avg)
+            # 0.3.1.3: KEIN Setup-Griff mehr hier. Der Kalt-Zweig riet
+            # frueher "Druck senken", waehrend tyre_temp_window fuer
+            # dieselbe Achse "Druck erhoehen" riet (Marcels Session:
+            # Vorderachse 69,3/69,4 °C -> +10 vs. -10 kPa im selben
+            # Bericht). Die Druck-Empfehlung fuer zu kalte Reifen kommt
+            # jetzt ausschliesslich aus dem Temperaturfenster-Befund;
+            # hier bleibt nur die Beobachtung (severity low, advice.py
+            # leitet aus low-Findings keine Setup-Aenderung ab).
             out.append(Finding(
-                "wheel_temp_trend", "tyres", "medium",
+                "wheel_temp_trend", "tyres", "low",
                 {"de": f"{lbl_de} kommt ins Ziel-Fenster ({win[0]:.0f}–{win[1]:.0f} °C) nicht "
-                       f"(Ø {end_avg:.1f} °C am Stint-Ende) — Druck zu hoch oder Reifen ungenutzt.",
+                       f"(Ø {end_avg:.1f} °C am Stint-Ende, {rise:+.1f} °C Trend) — "
+                       f"Reifen läuft kalt; Druck-Empfehlung siehe Temperaturfenster-Befund.",
                  "en": f"{lbl_en} never reaches the target window ({win[0]:.0f}–{win[1]:.0f} °C) "
-                       f"(avg {end_avg:.1f} °C at stint end) — pressure too high or tyre unused."},
-                [{"de": f"Reifendruck {axle} um {_kpa} kPa senken.",
-                  "en": f"Lower {axle} tyre pressure by {_kpa} kPa."}],
+                       f"(avg {end_avg:.1f} °C at stint end, {rise:+.1f} °C trend) — "
+                       f"tyre runs cold; see the temp-window finding for the pressure advice."},
+                [{"de": "Beobachten: Wenn der Reifen auch nach der Druck-Anpassung aus dem "
+                        "Temperaturfenster-Befund nicht ansteigt, Ursache suchen (Streckenlast, "
+                        "Setup-Verteilung).",
+                  "en": "Watch: if the tyre still does not warm up after the pressure change "
+                        "from the temp-window finding, look for other causes (track load, "
+                        "setup distribution)."}],
                 data={"axle": axle, "direction": "cold", "end_avg": round(end_avg, 1),
                       "window": [round(win[0], 1), round(win[1], 1)],
-                      "rise": round(rise, 1), "kpa": _kpa}))
+                      "rise": round(rise, 1)}))
         # Seiten-Spreizung je Achse (letzte 30 %)
         diffs = []
         for i in range(int(n * 0.7), n):
