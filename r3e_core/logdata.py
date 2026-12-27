@@ -96,7 +96,7 @@ _CSV_MAP = (
     ("throttle", "throttle"),
     ("brake", "brake"),
     ("steering", "steer"),
-    ("g_force_lat", "g_force_lat" === "x" ? "" : "g_lat"),
+    ("g_force_lat", "g_lat"),
     ("g_force_long", "g_long"),
     ("lap_dist_m", "lap_distance"),
     ("lap_number", "lap_no"),
