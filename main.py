@@ -445,7 +445,6 @@ class BetaFeedbackDialog(QDialog):
 # (GetAsyncKeyState), damit sie auch funktionieren, waehrend RaceRoom im Fokus ist.
 # ---------------------------------------------------------------------------
 HOTKEY_ACTIONS = [
-    ("tire_overlay", "Reifen-Overlay"),
     ("auto_bestlap", "Auto-Bestlap AN/AUS"),
     ("record", "Recording Start/Stop"),
     ("record_pause", "Recording Pause/Weiter"),
@@ -458,7 +457,7 @@ HOTKEY_ACTIONS = [
     ("vr_recenter", "VR: Overlays zur Blickrichtung"),
 ]
 DEFAULT_HOTKEYS = {
-    "tire_overlay": "F6", "auto_bestlap": "F7", "record": "F8", "snapshot": "F9",
+    "auto_bestlap": "F7", "record": "F8", "snapshot": "F9",
     "record_pause": "F3",
     "overlay": "F10", "live_coach": "F11", "brake_coach": "F12",
     "corner_overlay": "F5",
@@ -1165,14 +1164,6 @@ def _restore_overlay_size(widget):
             widget.ov_opacity = max(0.0, min(1.0, float(op))) if op is not None else 0.0
         except Exception:
             widget.ov_opacity = 0.0
-        # 0.3.1.0: Das Reifen-Overlay hat eine eigene Skalierungs-Logik
-        # (ui_scale steuert die Reifen-Bausteine mit) - den gemerkten Faktor
-        # dort anwenden statt des generischen resize oben.
-        if type(widget).__name__ == "TireOverlayWindow":
-            try:
-                widget.set_ui_scale(sc)
-            except Exception:
-                pass
         # 0.3.1.0: gemerkte Fensterposition wiederherstellen (mit Plausibilitaets-
         # Pruefung gegen den Bildschirm, damit ein Overlay nicht ausserhalb der
         # sichtbaren Flaeche landet, wenn z. B. ein zweiter Monitor fehlt).
@@ -3007,394 +2998,6 @@ class TireMiniWidget(OverlayStyleMixin, QWidget):
             p.drawText(QRectF(x0 - 5, bar_top - h * 0.075, group_w + 10, h * 0.07), Qt.AlignCenter, label)
         p.end()
 
-class TireOverlayWindow(OverlayStyleMixin, QWidget):
-    """Separates, kompaktes Always-on-top Reifenoverlay für Monitor/OBS."""
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Reifen Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.resize(410, 390)
-        self.setMinimumSize(400, 380)
-        self._drag_pos = None
-        self._flatspot_hold = {"VL": 0, "VR": 0, "HL": 0, "HR": 0}
-        self._flatspot_text = {"VL": "OK", "VR": "OK", "HL": "OK", "HR": "OK"}
-        self.setStyleSheet("""
-            QWidget { background:transparent; color:#ffffff; font-size:15px; }
-            QLabel { color:#ffffff; background:transparent; }
-        """)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(10, 10, 10, 12)
-        root.setSpacing(2)
-        title = QLabel("REIFEN")
-        title.setAlignment(Qt.AlignCenter)
-        title.setObjectName("ovlTitle")  # 0.4.9.7
-        title.setStyleSheet("font-size:14px; font-weight:bold;")
-        root.addWidget(title)
-        self.grid = QGridLayout()
-        self.grid.setHorizontalSpacing(8)
-        self.grid.setVerticalSpacing(12)
-        self.tire_widgets = {}
-        positions = [("VL", 0, 0, "left"), ("VR", 0, 1, "right"), ("HL", 1, 0, "left"), ("HR", 1, 1, "right")]
-        for name, row, col, side in positions:
-            wid = TireMiniWidget(name, side)
-            self.grid.addWidget(wid, row, col)
-            self.tire_widgets[name] = wid
-            wid.installEventFilter(self)
-        root.addLayout(self.grid)
-        self.status = QLabel("")
-        self.status.setVisible(False)
-        title.installEventFilter(self)
-        self.installEventFilter(self)
-        # VR-Tauglichkeit: Skalierung + Deckkraft. Trend-Basiswerte pro Reifen.
-        self.ui_scale = 1.0
-        self._wear_start = {}
-        self.set_ui_scale(0.975)  # 0.1.2: ein Viertel kleiner als bisher (1.3)
-
-    def set_ui_scale(self, scale):
-        self.ui_scale = max(0.3, min(3.0, float(scale) or 1.0))
-        # 0.3.1.0: ov_scale spiegeln, damit der gemerkte Faktor ueber die
-        # gemeinsame overlay_sizes.json wiederhergestellt werden kann.
-        self.ov_scale = self.ui_scale
-        for wdg in self.tire_widgets.values():
-            wdg.set_scale(self.ui_scale)
-        self.grid.setHorizontalSpacing(int(8 * self.ui_scale))
-        self.grid.setVerticalSpacing(int(12 * self.ui_scale))
-        self.setMinimumSize(int(360 * self.ui_scale), int(340 * self.ui_scale))
-        self.resize(int(410 * self.ui_scale), int(390 * self.ui_scale))
-        self.update()
-
-    def set_ui_opacity(self, op):
-        # 0.3.1.0: wie bei allen anderen Overlays - die Deckkraft blendet nur
-        # den Hintergrund ab (Alpha in _bg/_paint_frame), nicht mehr das
-        # komplette Fenster. Die Reifen-Zahlen bleiben immer voll lesbar,
-        # 0 % ist erlaubt (komplett durchscheinender Hintergrund).
-        v = max(0.0, min(1.0, float(op)))
-        self.ov_opacity = round(v / 0.05) * 0.05
-        try:
-            _remember_overlay_state(self)
-        except Exception:
-            pass
-        self.update()
-
-    def wheelEvent(self, event):
-        d = event.angleDelta().y()
-        if d != 0:
-            if event.modifiers() & Qt.AltModifier:  # 0.3.1.0: Alt+Mausrad = Deckkraft 0-100 % in 5-%-Schritten
-                self.set_ui_opacity(float(getattr(self, "ov_opacity", 1.0)) + (0.05 if d > 0 else -0.05))
-            else:
-                self.set_ui_scale(self.ui_scale + (0.1 if d > 0 else -0.1))
-            event.accept()
-
-    def contextMenuEvent(self, event):
-        from PySide6.QtWidgets import QMenu
-        menu = QMenu(self)
-        sm = menu.addMenu("Skalierung")
-        for label, val in [("75 %", 0.75), ("100 %", 1.0), ("125 %", 1.25), ("150 %", 1.5), ("175 %", 1.75), ("200 %", 2.0)]:
-            sm.addAction(label, lambda v=val: self.set_ui_scale(v))
-        om = menu.addMenu("Deckkraft")
-        # 0.3.1.0: Stufen 0/25/50/75/100 % wie bei allen Overlays; 0 % =
-        # komplett durchscheinender Hintergrund, Reifenwerte bleiben lesbar.
-        for label, val in [("0 %", 0.0), ("25 %", 0.25), ("50 %", 0.5), ("75 %", 0.75), ("100 %", 1.0)]:
-            om.addAction(label, lambda v=val: self.set_ui_opacity(v))
-        om.addSeparator()
-        om.addAction("Regler … (Alt+Mausrad: 5-%-Schritte)", OverlayStyleMixin._opacity_dialog.__get__(self, TireOverlayWindow))
-        menu.exec(event.globalPos())
-
-    def paintEvent(self, event):
-        # Etwas stärkerer HUD-Hintergrund: transparenter als ein Fenster, aber mit genug Kontrast.
-        painter = QPainter(self)
-        self._paint_frame(painter, self.width(), self.height())
-
-    def _restyle(self):
-        c = "#1b2430" if self._st() == "light" else "#ffffff"
-        self.setStyleSheet(
-            "QWidget { background:transparent; color:%s; font-size:15px; }"
-            "QLabel { color:%s; background:transparent; }"
-            "QLabel#ovlTitle { color:%s; font-size:14px; font-weight:bold; }" % (c, c, c))
-
-    def _start_drag(self, event):
-        try:
-            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            event.accept()
-            return True
-        except Exception:
-            return False
-
-    def _move_drag(self, event):
-        try:
-            if self._drag_pos is not None:
-                self.move(event.globalPosition().toPoint() - self._drag_pos)
-                event.accept()
-                return True
-        except Exception:
-            pass
-        return False
-
-    def eventFilter(self, obj, event):
-        try:
-            if event.type() == event.Type.MouseButtonPress and event.button() == Qt.LeftButton:
-                return self._start_drag(event)
-            if event.type() == event.Type.MouseMove and event.buttons() & Qt.LeftButton:
-                return self._move_drag(event)
-            if event.type() == event.Type.MouseButtonRelease:
-                self._drag_pos = None
-        except Exception:
-            pass
-        return super().eventFilter(obj, event)
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self._start_drag(event)
-
-    def mouseMoveEvent(self, event):
-        if event.buttons() & Qt.LeftButton:
-            self._move_drag(event)
-
-    def mouseReleaseEvent(self, event):
-        self._drag_pos = None
-
-    def _score_from_grip_hint(self, text: str) -> int:
-        import re
-        m = re.search(r"(\d+)\s*%", text or "")
-        if m:
-            return int(m.group(1))
-        low = (text or "").lower()
-        if "perfekt" in low:
-            return 95
-        if "hoch" in low or "gut" in low:
-            return 85
-        if "mittel" in low:
-            return 70
-        return 50
-
-    def update_from_main(self, main):
-        s = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        if not s:
-            return
-        rows = [
-            ("VL", s.tire_fl_pressure_kpa, s.tire_fl_temp_l_c, s.tire_fl_temp_c_c, s.tire_fl_temp_r_c, s.tire_fl_carcass_c, s.tire_fl_wear_pct, s.tire_fl_flat, s.tire_fl_grip_fract),
-            ("VR", s.tire_fr_pressure_kpa, s.tire_fr_temp_l_c, s.tire_fr_temp_c_c, s.tire_fr_temp_r_c, s.tire_fr_carcass_c, s.tire_fr_wear_pct, s.tire_fr_flat, s.tire_fr_grip_fract),
-            ("HL", s.tire_rl_pressure_kpa, s.tire_rl_temp_l_c, s.tire_rl_temp_c_c, s.tire_rl_temp_r_c, s.tire_rl_carcass_c, s.tire_rl_wear_pct, s.tire_rl_flat, s.tire_rl_grip_fract),
-            ("HR", s.tire_rr_pressure_kpa, s.tire_rr_temp_l_c, s.tire_rr_temp_c_c, s.tire_rr_temp_r_c, s.tire_rr_carcass_c, s.tire_rr_wear_pct, s.tire_rr_flat, s.tire_rr_grip_fract),
-        ]
-        # Flat/Lock-Warnung nur ohne ABS (mit ABS entstehen Flatspots durch Dreher, nicht durch Lockup).
-        warn_enabled = not bool(getattr(s, "abs_on", False))
-        for name, pressure, out_t, mid_t, in_t, carc, wear, flat, grip_fract in rows:
-            status = main.flatspot_status(flat, grip_fract, s.brake, s.speed_kmh, s) if hasattr(main, "flatspot_status") else "OK"
-            if status != "OK":
-                self._flatspot_hold[name] = 80
-                self._flatspot_text[name] = status
-            elif self._flatspot_hold.get(name, 0) > 0:
-                self._flatspot_hold[name] -= 1
-                status = self._flatspot_text.get(name, "OK")
-            else:
-                self._flatspot_text[name] = "OK"
-            # Verschleiss-Trend im Stint: Rest jetzt minus Rest bei erstem gueltigen Messwert.
-            trend = 0.0
-            if wear and wear > 0:
-                self._wear_start.setdefault(name, wear)
-                trend = wear - self._wear_start.get(name, wear)
-            self.tire_widgets[name].set_data(pressure, out_t, mid_t, in_t, carc, wear, 0, status, trend, warn_enabled)
-        # Keine Statuszeile im Reifen-HUD: möglichst kompakt und störungsfrei.
-        return
-
-
-class PedalOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.4.7.1: Scrollendes Pedal-/Lenk-Trace-Overlay (History-Graph).
-    Zeigt die Roh-Fahrereingabe ueber die Zeit: Gas (gruen, mit Flaeche),
-    Bremse (rot), Lenkung (cyan, um die Mittellinie). Keine Kupplung.
-    Desktop-Overlay wie das Reifen-Overlay - kein SteamVR; laeuft im VDXR-Mirror mit."""
-
-    HISTORY = 240  # sichtbare Datenpunkte = Fensterbreite in Samples
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Pedal Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # klaut RaceRoom nicht den Fokus
-        self.resize(300, 108)
-        self.setMinimumSize(180, 70)
-        self._thr = []
-        self._brk = []
-        self._str = []
-        self._live = False
-        self._drag = None
-        self._col_thr = QColor("#3fb950")
-        self._col_brk = QColor("#f85149")
-        self._col_str = QColor("#c9c9d3")
-        self._gear = 0
-        self._last_push_ts = time.monotonic()  # 0.5.9.26: fuer sanftes Zwischen-Scrollen
-        self._self_timer = QTimer(self)  # eigener Repaint-Takt fuer sanftes Scrollen, nur bei sichtbarem Fenster
-        self._self_timer.setInterval(33)  # 0.2.0: 30 Hz (vorher 60 Hz) - halbiert die Last, Scrollen bleibt weich
-        self._self_timer.timeout.connect(self._self_tick)
-
-    def _self_tick(self):  # 0.5.9.26
-        if self.isVisible():
-            self.update()
-
-    def showEvent(self, ev):
-        OverlayStyleMixin.showEvent(self, ev)
-        self._self_timer.start()  # 0.2.0: Repaint-Takt nur solange das Fenster sichtbar ist
-
-    def hideEvent(self, ev):
-        self._self_timer.stop()
-        try:
-            super().hideEvent(ev)
-        except Exception:
-            pass
-
-    def _push(self, thr, brk, srt):
-        for buf, val in ((self._thr, thr), (self._brk, brk), (self._str, srt)):
-            buf.append(val)
-            if len(buf) > self.HISTORY:
-                del buf[0:len(buf) - self.HISTORY]
-        self._last_push_ts = time.monotonic()  # 0.5.9.26
-
-    def update_from_main(self, main):
-        s = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        if not s:
-            self._live = False
-            self._gear = 0
-            self._push(0.0, 0.0, 0.0)  # Trace laeuft weiter, flacht ab
-            self.update()
-            return
-        c01 = lambda v: 0.0 if v < 0 else 1.0 if v > 1 else v
-        c11 = lambda v: -1.0 if v < -1 else 1.0 if v > 1 else v
-        thr = c01(float(getattr(s, "input_throttle", 0.0) or 0.0))
-        brk = c01(float(getattr(s, "input_brake", 0.0) or 0.0))
-        srt = c11(float(getattr(s, "input_steering", 0.0) or 0.0))
-        self._live = True
-        self._gear = int(getattr(s, "gear", 0) or 0)
-        self._push(thr, brk, srt)
-        self.update()
-
-    # verschiebbar (rahmenlos)
-    def mousePressEvent(self, ev):
-        if ev.button() == Qt.LeftButton:
-            self._drag = ev.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            ev.accept()
-
-    def mouseMoveEvent(self, ev):
-        if self._drag is not None and (ev.buttons() & Qt.LeftButton):
-            self.move(ev.globalPosition().toPoint() - self._drag)
-            ev.accept()
-
-    def mouseReleaseEvent(self, ev):
-        self._drag = None
-
-    def _step(self, plot_w):
-        return plot_w / (self.HISTORY - 1)
-
-    def _scroll_shift_px(self, plot_w):  # 0.5.9.26: sanfter Zwischen-Scroll statt 100ms-Sprung
-        step = self._step(plot_w)
-        period = 0.1  # Sample-Intervall (10 Hz Recorder/Live-Tick)
-        frac = (time.monotonic() - self._last_push_ts) / period
-        return min(step, max(0.0, frac) * step)
-
-    def _path(self, buf, x0, plot_w, y_at, shift_px=0.0):
-        path = QPainterPath()
-        n = len(buf)
-        if n < 2:
-            return path
-        step = self._step(plot_w)
-        start = self.HISTORY - n  # rechtsbuendig: neueste Werte rechts
-        for i, v in enumerate(buf):
-            x = x0 + (start + i) * step - shift_px
-            y = y_at(v)
-            if i == 0:
-                path.moveTo(x, y)
-            else:
-                path.lineTo(x, y)
-        return path
-
-    def paintEvent(self, _):
-        p = self._begin_paint()
-        p.setRenderHint(QPainter.Antialiasing, True)
-
-        # Karte
-        self._paint_frame(p, self._lw(), self._lh())
-
-        gutter = 80 if self._lw() > 210 else 0   # 0.5.1.0: Balken rechts (Bild 4)
-        ml, mr, mb = 10, 8, 8
-        mt = 20 if gutter else 8                   # 0.2.0: Platz fuer die Balken-Beschriftung (war abgeschnitten)
-        x0 = ml
-        plot_w = self._lw() - ml - mr - gutter
-        top = mt
-        bottom = self._lh() - mb
-        h = bottom - top
-        if plot_w <= 2 or h <= 2:
-            return
-
-        y_ped = lambda v: bottom - v * h                    # Pedale 0..1 von unten
-        mid = top + h / 2.0
-        y_str = lambda v: mid - v * (h / 2.0) * 0.9          # Lenkung -1..1 um die Mitte
-
-        # Mittellinie (Lenkung = 0)
-        p.setPen(QPen(QColor(70, 78, 88), 1, Qt.DashLine))
-        p.drawLine(int(x0), int(mid), int(x0 + plot_w), int(mid))
-
-        # Gas: Flaeche + Linie
-        shift_px = self._scroll_shift_px(plot_w)  # 0.5.9.26
-        thr_path = self._path(self._thr, x0, plot_w, y_ped, shift_px)
-        if not thr_path.isEmpty():
-            first_x = x0 + (self.HISTORY - len(self._thr)) * self._step(plot_w) - shift_px
-            fill = QPainterPath(thr_path)
-            fill.lineTo(x0 + plot_w, bottom)
-            fill.lineTo(first_x, bottom)
-            fill.closeSubpath()
-            fc = QColor(self._col_thr); fc.setAlpha(55)
-            p.setPen(Qt.NoPen); p.setBrush(fc); p.drawPath(fill)
-            p.setPen(QPen(self._col_thr, 2)); p.setBrush(Qt.NoBrush); p.drawPath(thr_path)
-
-        # Bremse: Linie
-        brk_path = self._path(self._brk, x0, plot_w, y_ped, shift_px)
-        if not brk_path.isEmpty():
-            p.setPen(QPen(self._col_brk, 2)); p.setBrush(Qt.NoBrush); p.drawPath(brk_path)
-
-        # Lenkung: Linie um die Mitte
-        str_path = self._path(self._str, x0, plot_w, y_str, shift_px)
-        if not str_path.isEmpty():
-            p.setPen(QPen(self._col_str, 1.6)); p.setBrush(Qt.NoBrush); p.drawPath(str_path)
-
-        # Mini-Legende
-        f = QFont("Segoe UI", 7, QFont.DemiBold)
-        p.setFont(f)
-        lx = x0 + 2
-        for label, col in (("GAS", self._col_thr), ("BREMSE", self._col_brk), ("LENK", self._col_str)):
-            p.setPen(col)
-            p.drawText(int(lx), int(top + 8), label)
-            lx += p.fontMetrics().horizontalAdvance(label) + 10
-
-        # 0.5.1.0: rechte Balken - Bremse / Gang / Gas (Bild 4)
-        if gutter > 0:
-            cur_thr = self._thr[-1] if self._thr else 0.0
-            cur_brk = self._brk[-1] if self._brk else 0.0
-            gw = 12
-            gx = x0 + plot_w + 10
-            def _vbar(bx, frac, col, cap):
-                p.setPen(Qt.NoPen); p.setBrush(self._trackcol())
-                p.drawRoundedRect(QRectF(bx, top, gw, h), 2, 2)
-                fh = max(0.0, min(1.0, frac)) * h
-                p.setBrush(col); p.drawRoundedRect(QRectF(bx, bottom - fh, gw, fh), 2, 2)
-                fc = QFont("Segoe UI", 7, QFont.DemiBold); p.setFont(fc); p.setPen(self._muted())
-                p.drawText(QRectF(bx - 6, top - 14, gw + 12, 12), Qt.AlignCenter, cap)
-            _vbar(gx, cur_brk, self._col_brk, str(int(round(cur_brk * 100))))
-            gearx = gx + gw + 10
-            p.setFont(QFont("Segoe UI", 15, QFont.Bold)); p.setPen(self._fg())
-            gtxt = str(self._gear) if self._gear > 0 else ("N" if self._gear == 0 else "R")
-            p.drawText(QRectF(gearx - 3, mid - 13, 24, 26), Qt.AlignCenter, gtxt)
-            p.setFont(QFont("Segoe UI", 7, QFont.DemiBold)); p.setPen(self._muted())
-            p.drawText(QRectF(gearx - 9, top - 14, 36, 12), Qt.AlignCenter, "GANG")
-            _vbar(gearx + 26, cur_thr, self._col_thr, str(int(round(cur_thr * 100))))
-        if not self._live:
-            p.setPen(QColor(RR_RED)); p.setFont(f)
-            p.drawText(self.rect().adjusted(0, 2, -6, 0), Qt.AlignRight | Qt.AlignTop, "warte auf Daten")
-
-
 class LinkCard(QFrame):
     """0.2.0: klickbare Kachel, die eine Web-Seite im Standardbrowser oeffnet."""
     def __init__(self, title: str, subtitle: str, url: str, parent=None, slim: bool = False):
@@ -4342,128 +3945,6 @@ class FuelOverlayWindow(OverlayStyleMixin, QWidget):
         p.end()
 
 
-class FFBOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.4.9.0: Force-Feedback-Monitor. Zeigt den Rohwert aus dem Shared Memory
-    (generic.FFBTorque) als Balken um die Mitte, dazu Peak-Hold und eine
-    Clipping-Anzeige. Clipping = Betrag am oberen Anschlag: dann geht Detail
-    verloren und der FFB-Gain sollte runter. Zusaetzlich das physikalische
-    Lenkmoment (mSteeringShaftTorque) als Referenz."""
-
-    HISTORY = 160
-    CLIP_AT = 0.985
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E FFB Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(268, 150)
-        self.setMinimumSize(200, 120)
-        self._hist = []
-        self.val = 0.0
-        self.peak = 0.0
-        self.shaft = 0.0
-        self.clip_frames = 0
-        self.total_frames = 0
-        self._seen = False
-        self._drag = None
-
-    def reset_stats(self):
-        self.peak = 0.0; self.clip_frames = 0; self.total_frames = 0; self._hist = []
-
-    def update_from_main(self, main):
-        s = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        if not s:
-            self.update(); return
-        v = float(getattr(s, "ffb_torque", 0.0) or 0.0)
-        self.val = v
-        self.shaft = float(getattr(s, "steering_shaft_torque", 0.0) or 0.0)
-        if abs(v) > 1e-6:
-            self._seen = True
-        a = abs(v)
-        if a > self.peak:
-            self.peak = a
-        self.total_frames += 1
-        if a >= self.CLIP_AT:
-            self.clip_frames += 1
-        self._hist.append(v)
-        if len(self._hist) > self.HISTORY:
-            del self._hist[0:len(self._hist) - self.HISTORY]
-        self.update()
-
-    def clip_pct(self):
-        return (self.clip_frames / self.total_frames * 100.0) if self.total_frames else 0.0
-
-    def mousePressEvent(self, ev):
-        if ev.button() == Qt.LeftButton:
-            self._drag = ev.globalPosition().toPoint() - self.frameGeometry().topLeft(); ev.accept()
-
-    def mouseMoveEvent(self, ev):
-        if self._drag is not None and (ev.buttons() & Qt.LeftButton):
-            self.move(ev.globalPosition().toPoint() - self._drag); ev.accept()
-
-    def mouseReleaseEvent(self, ev):
-        self._drag = None
-
-    def mouseDoubleClickEvent(self, ev):
-        self.reset_stats(); self.update()
-
-    def paintEvent(self, _):
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        f = QFont(); f.setPointSize(9); f.setBold(True); p.setFont(f)
-        self._draw_title(p, QRectF(10, 6, w - 20, 16), "FORCE FEEDBACK")
-        if not self._seen and self.total_frames > 30:
-            p.setPen(self._muted())
-            p.drawText(QRectF(0, h / 2 - 10, w, 20), Qt.AlignCenter, "kein FFBTorque-Kanal")
-            p.end(); return
-        a = abs(self.val)
-        clipping = a >= self.CLIP_AT
-        col = QColor("#f85149") if clipping else QColor("#e3b341") if a > 0.85 else QColor("#3fb950")
-        # Balken um die Mitte
-        bx, by, bw, bh = 12, 30, w - 24, 20
-        cx = bx + bw / 2.0
-        p.setPen(Qt.NoPen); p.setBrush(self._trackcol()); p.drawRoundedRect(QRectF(bx, by, bw, bh), 5, 5)
-        half = (bw / 2.0) * min(a, 1.0)
-        if self.val >= 0:
-            p.setBrush(col); p.drawRect(QRectF(cx, by, max(half, 1.0), bh))
-        else:
-            p.setBrush(col); p.drawRect(QRectF(cx - max(half, 1.0), by, max(half, 1.0), bh))
-        # Peak-Marker
-        p.setPen(QPen(QColor("#58a6ff"), 2))
-        px = (bw / 2.0) * min(self.peak, 1.0)
-        p.drawLine(QPointF(cx + px, by), QPointF(cx + px, by + bh))
-        p.drawLine(QPointF(cx - px, by), QPointF(cx - px, by + bh))
-        p.setPen(QPen(self._faint(60), 1)); p.drawLine(QPointF(cx, by), QPointF(cx, by + bh))
-        # Verlauf
-        gy, gh = by + bh + 8, 34
-        if len(self._hist) > 1:
-            path = QPainterPath()
-            step = (w - 24) / (self.HISTORY - 1)
-            start = self.HISTORY - len(self._hist)
-            for i, v in enumerate(self._hist):
-                x = 12 + (start + i) * step
-                y = gy + gh / 2.0 - max(-1.0, min(1.0, v)) * (gh / 2.0 - 1)
-                path.moveTo(x, y) if i == 0 else path.lineTo(x, y)
-            p.setPen(QPen(QColor(120, 200, 255, 150), 1)); p.setBrush(Qt.NoBrush); p.drawPath(path)
-        p.setPen(QPen(QColor(255, 255, 255, 30), 1))
-        p.drawLine(QPointF(12, gy + gh / 2.0), QPointF(w - 12, gy + gh / 2.0))
-        # Werte
-        fv = QFont(); fv.setPointSize(13); fv.setBold(True); p.setFont(fv); p.setPen(col)
-        p.drawText(QRectF(10, h - 40, w - 20, 20), Qt.AlignLeft, f"{self.val:+.2f}")
-        fs = QFont(); fs.setPointSize(9); p.setFont(fs)
-        p.setPen(QColor("#f85149") if self.clip_pct() > 1.0 else self._muted())
-        p.drawText(QRectF(10, h - 40, w - 20, 20), Qt.AlignRight,
-                   ("CLIPPING  " if clipping else "") + f"Clip {self.clip_pct():.1f} %")
-        fn = QFont(); fn.setPointSize(8); p.setFont(fn); p.setPen(self._muted())
-        p.drawText(QRectF(10, h - 20, w - 20, 14), Qt.AlignLeft,
-                   f"Peak {self.peak:.2f}  \u00b7  Lenkmoment {self.shaft:.1f} Nm")
-        p.end()
-
-
 class LimitOverlayWindow(OverlayStyleMixin, QWidget):
     """0.4.8.7 Limit-Meter (visuell, kein Ton): Grip-Kreis aus mLocalAccel.
     Zeigt die kombinierte g-Kraft als Punkt im g-g-Diagramm und in Prozent deines
@@ -5124,8 +4605,6 @@ class Main(QMainWindow):
         self.corner_list = []  # 0.2.37: erkannte Kurven der aktuellen Strecke
         self.corner_track = ""  # 0.2.37
         self.corner_track_len = 0.0  # 0.2.37
-        self.tire_overlay_window = None
-        self.pedal_overlay_window = None  # 0.4.7.1
         self.limit_overlay_window = None  # 0.4.8.7
         self.blindspot_overlay_window = None   # 0.5.9.13: Toter-Winkel-Overlay
         self.vr_board = None   # 0.4.0.0: VR-Tafel (kein Fenster - PBVR Shared Memory)
@@ -5137,7 +4616,6 @@ class Main(QMainWindow):
         self._lift_coast_last_ts = None
         self.brake_overlay_window = None     # 0.4.9.0
         self.fuel_overlay_window = None      # 0.4.9.0
-        self.ffb_overlay_window = None       # 0.4.9.0
         self.sector_tracker = SectorTracker()  # 0.4.9.0
         self.pit_overlay_window = None       # 0.4.9.1
         self.coach_strategy_window = None    # 0.5.10: Setup-Coach-Handoff
@@ -5150,8 +4628,6 @@ class Main(QMainWindow):
         self.brake_model = BrakeWearModel(config_path=str(BRAKE_MODEL_PATH))  # 0.4.9.2
         self.damage_model = DamageModel(config_path=str(DAMAGE_MODEL_PATH))  # 0.4.9.4
         self.tts = SpeechEngine(config_path=str(EXPORT_DIR / "tts_config.json"))  # 0.4.7.2
-        self.tire_overlay_autostart = self._load_tire_autostart_pref()  # 0.4.2.2: abschaltbar, Standard AUS
-        self._tire_overlay_autoshown = False
         self.auto_bestlap_export_enabled = True
         self.auto_switch_recording_enabled = True  # 0.5.9.24: Auto-Stop/Start bei Strecken-/Fahrzeugwechsel
         self.auto_record_enabled = True  # 0.4.4.0: Auto-Aufnahme - startet von selbst bei Telemetrie
@@ -5175,7 +4651,6 @@ class Main(QMainWindow):
         self.last_csv_save_error = ""
         self.hotkey_config = load_hotkey_config()  # 0.2.5: frei belegbare Hotkeys
         self.global_hotkey_state = {k: False for k in self.hotkey_config.values()}
-        self.last_tire_overlay_hotkey_ts = 0.0
         self.last_live_sample = None
         self.live_log_enabled = False  # 0.5.9.26: Live-Telemetrie-Log, unabhaengig vom Recording
         self.live_log_writer = None
@@ -5261,8 +4736,6 @@ class Main(QMainWindow):
         self.btn_ref_export = QPushButton("Referenz exportieren")
         self.btn_ref_import = QPushButton("Referenz importieren")
         self.btn_overlay = QPushButton("Monitor-Overlay")
-        self.btn_tire_overlay = QPushButton("Reifen-Overlay")
-        self.btn_pedal_overlay = QPushButton("Pedal-Overlay")
         self.btn_auto_bestlap = QPushButton("Auto-Bestlap: AN")
         self.btn_auto_switch = QPushButton("Auto-Wechsel: AN")
         self.btn_live_log = QPushButton("Live-Log: AUS")
@@ -5272,8 +4745,8 @@ class Main(QMainWindow):
         )
         # Diese Buttons bleiben als interne Ausloeser (Hotkeys/Menues rufen click() auf), sind aber nie sichtbar.
         for _b in (self.btn_snapshot, self.btn_stop, self.btn_csv, self.btn_clear, self.btn_export,
-                   self.btn_ref_export, self.btn_ref_import, self.btn_overlay, self.btn_tire_overlay,
-                   self.btn_pedal_overlay, self.btn_auto_bestlap, self.btn_auto_switch, self.btn_live_log):
+                   self.btn_ref_export, self.btn_ref_import, self.btn_overlay,
+                   self.btn_auto_bestlap, self.btn_auto_switch, self.btn_live_log):
             _b.setVisible(False)
         # Optionale SimHub-Vergleichswerte (Debug) existieren nur noch als unsichtbare Felder.
         self.ref_speed = QLineEdit(); self.ref_gear = QLineEdit(); self.ref_fuel = QLineEdit(); self.ref_rpm = QLineEdit()
@@ -5312,13 +4785,6 @@ class Main(QMainWindow):
         # schliesst.
         _ov.addAction("Alle im Fenster verwalten (bleibt offen) …", self.open_overlay_manager)
         _ov.addSeparator()
-        _ov_toggle("Reifen-Overlay", self.toggle_tire_overlay, "tire_overlay_window")
-        # 0.4.2.2: Auto-Oeffnen bei Fahrt abschaltbar (Marcel-Wunsch), Standard AUS
-        self.act_tire_autostart = _ov.addAction("Reifen-Overlay automatisch öffnen (bei Fahrt)")
-        self.act_tire_autostart.setCheckable(True)
-        self.act_tire_autostart.setChecked(bool(self.tire_overlay_autostart))
-        self.act_tire_autostart.toggled.connect(self.set_tire_autostart)
-        _ov_toggle("Pedal-Overlay", self.toggle_pedal_overlay, "pedal_overlay_window")
         _ov_toggle("Monitor-Overlay", self.toggle_overlay, "overlay_window")
         _ov.addSeparator()
         _ov_toggle("Rundenzeiten (Delta/Prognose)", self.toggle_laptime_overlay, "laptime_overlay_window")
@@ -5374,7 +4840,6 @@ class Main(QMainWindow):
         _ov_toggle("Bremstemperaturen (inkl. Verschleiß-Schätzung)", self.toggle_brake_overlay, "brake_overlay_window")
         _ov_toggle("Kraftstoff", self.toggle_fuel_overlay, "fuel_overlay_window")
         _ov_toggle("Kurven-Namen", self.toggle_corner_name_overlay, "corner_name_overlay_window")  # 0.2.41: ins Overlays-Menue verschoben (war unter Mehr)
-        _ov_toggle("Force Feedback", self.toggle_ffb_overlay, "ffb_overlay_window")
         _ov_toggle("Limit-Meter", self.toggle_limit_overlay, "limit_overlay_window")
         _ov.addSeparator()
         _stylemenu = _ov.addMenu("Design aller Overlays")
@@ -5742,8 +5207,6 @@ class Main(QMainWindow):
         self.btn_auto_switch.clicked.connect(self.toggle_auto_switch_recording)
         self.btn_live_log.clicked.connect(self.toggle_live_log)
         self.btn_overlay.clicked.connect(self.toggle_overlay)
-        self.btn_tire_overlay.clicked.connect(self.toggle_tire_overlay)
-        self.btn_pedal_overlay.clicked.connect(self.toggle_pedal_overlay)
         self.setup_selector.currentTextChanged.connect(lambda _txt: self.refresh_dashboard())
         self.driver_profile_selector.currentTextChanged.connect(self.on_profile_changed)
         self.btn_profile_save.clicked.connect(self.save_current_hardware_profile)
@@ -5799,12 +5262,9 @@ class Main(QMainWindow):
                 return
             mapping = {
                 "OverlayWindow": self.toggle_overlay,
-                "TireOverlayWindow": self.toggle_tire_overlay,
-                "PedalOverlayWindow": self.toggle_pedal_overlay,
                 "LimitOverlayWindow": self.toggle_limit_overlay,
                 "BrakeTempOverlayWindow": self.toggle_brake_overlay,
                 "FuelOverlayWindow": self.toggle_fuel_overlay,
-                "FFBOverlayWindow": self.toggle_ffb_overlay,
                 "PitOverlayWindow": self.toggle_pit_overlay,
                 "DeltaOverlayWindow": self.toggle_delta_overlay,
                 "GapLineOverlayWindow": self.toggle_gapline_overlay,
@@ -6596,15 +6056,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         except Exception as e:
             self.log.append(f"Overlay-Duplikat-Cleanup Hinweis: {e}")
 
-    def cleanup_duplicate_tire_overlays(self):
-        try:
-            for w in QApplication.topLevelWidgets():
-                if isinstance(w, TireOverlayWindow) and w is not self.tire_overlay_window:
-                    w.close()
-                    w.deleteLater()
-        except Exception as e:
-            self.log.append(f"Reifen-Overlay-Duplikat-Cleanup Hinweis: {e}")
-
     def _hint(self, text):
         lab = QLabel(text); lab.setObjectName("hint"); lab.setWordWrap(True)
         return lab
@@ -6622,96 +6073,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         b = getattr(self, "nav_buttons", {}).get(key)
         if b is not None and not b.isChecked():
             b.setChecked(True)
-
-    def _load_tire_autostart_pref(self):
-        """0.4.2.2: 'Reifen-Overlay automatisch oeffnen' laden (overlay_prefs.json).
-        Standard: AUS - das Overlay oeffnet sich nur noch per F6, Button oder Menue."""
-        try:
-            raw = _load_json_bak(EXPORT_DIR / "overlay_prefs.json")
-            return bool(raw.get("tire_autostart", False)) if isinstance(raw, dict) else False
-        except Exception:
-            return False
-
-    def set_tire_autostart(self, on):
-        """0.4.2.2: Automatisches Oeffnen des Reifen-Overlays bei Fahrt-Erkennung
-        an/aus (Overlays-Menue, wird in overlay_prefs.json gespeichert)."""
-        on = bool(on)
-        self.tire_overlay_autostart = on
-        try:
-            pref_path = EXPORT_DIR / "overlay_prefs.json"
-            data = {}
-            try:
-                loaded = _load_json_bak(pref_path)
-                if isinstance(loaded, dict):
-                    data = loaded
-            except Exception:
-                pass
-            data["tire_autostart"] = on
-            _atomic_write_json(pref_path, data)
-        except Exception as e:
-            try:
-                self.log.append(f"Hinweis: Einstellung konnte nicht gespeichert werden: {e}")
-            except Exception:
-                pass
-        try:
-            if on:
-                self.log.append("Reifen-Overlay wird bei Fahrt-Erkennung automatisch geöffnet.")
-            else:
-                self.log.append("Reifen-Overlay wird nicht mehr automatisch geöffnet (nur " + self.hotkey_config.get("tire_overlay", "F6") + ", Button oder Menü).")
-        except Exception:
-            pass
-
-    def maybe_autoshow_tire_overlay(self, s):
-        # Overlay einmal pro Sitzung automatisch oeffnen, sobald der Fahrer auf der Strecke ist.
-        # Danach bleibt es dem Nutzer ueberlassen (Button/F6). Kein erneutes Aufpoppen nach Schliessen.
-        if not getattr(self, "tire_overlay_autostart", True):
-            return
-        if getattr(self, "_tire_overlay_autoshown", False):
-            return
-        try:
-            on_track = (not self.is_non_driving_sample(s)) and s.speed_kmh > 3 and bool(getattr(s, "player_has_vehicle", True))
-        except Exception:
-            on_track = False
-        if not on_track:
-            return
-        try:
-            if self.tire_overlay_window is None:
-                self.tire_overlay_window = TireOverlayWindow()
-                try:
-                    self.tire_overlay_window.apply_overlay_style(getattr(self, "overlay_style", "transparent"))  # 0.4.9.1
-                except Exception:
-                    pass
-            self.cleanup_duplicate_tire_overlays()
-            if not self.tire_overlay_window.isVisible():
-                self.tire_overlay_window.update_from_main(self)
-                self.tire_overlay_window.show()
-                self.tire_overlay_window.raise_()
-                self.log.append("Reifen-Overlay automatisch geoeffnet (Fahrt erkannt).")
-            self._tire_overlay_autoshown = True
-        except Exception as e:
-            try:
-                self.log.append(f"Auto-Overlay Hinweis: {e}")
-            except Exception:
-                pass
-
-    def toggle_tire_overlay(self):
-        if self.tire_overlay_window is None:
-            self.tire_overlay_window = TireOverlayWindow()
-            try:
-                self.tire_overlay_window.apply_overlay_style(getattr(self, "overlay_style", "transparent"))  # 0.4.9.1
-            except Exception:
-                pass
-        self.cleanup_duplicate_tire_overlays()
-        if self.tire_overlay_window.isVisible():
-            self.tire_overlay_window.hide()
-            self.log.append("Reifen-Overlay ausgeblendet.")
-        else:
-            self.cleanup_duplicate_tire_overlays()
-            self.tire_overlay_window.update_from_main(self)
-            self.tire_overlay_window.show()
-            self.tire_overlay_window.raise_()
-            self.log.append("Reifen-Overlay geöffnet. Separates Fenster neben dem Coach-Overlay.")
-        self._sync_overlay_menu_checks()  # 0.3.2.0
 
     def toggle_corner_name_overlay(self):
         # 0.2.37: Kurvennamen-Overlay (Mehr-Menue oder Hotkey 'Kurven-Namen-Overlay').
@@ -7095,23 +6456,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         dlg.canceled.connect(self._upd_worker.requestInterruption)
         self._upd_worker.start()
         dlg.exec()
-
-    def toggle_pedal_overlay(self):
-        if self.pedal_overlay_window is None:
-            self.pedal_overlay_window = PedalOverlayWindow()
-            try:
-                self.pedal_overlay_window.apply_overlay_style(getattr(self, "overlay_style", "transparent"))  # 0.4.9.1
-            except Exception:
-                pass
-        if self.pedal_overlay_window.isVisible():
-            self.pedal_overlay_window.hide()
-            self.log.append("Pedal-Overlay ausgeblendet.")
-        else:
-            self.pedal_overlay_window.update_from_main(self)
-            self.pedal_overlay_window.show()
-            self.pedal_overlay_window.raise_()
-            self.log.append("Pedal-Overlay geoeffnet. Zeigt Roh-Input (Gas/Bremse/Kupplung).")
-        self._sync_overlay_menu_checks()  # 0.3.2.0
 
     def _setup_file_logging(self):
         """0.4.8.8: spiegelt alle Log-Zeilen automatisch in eine Datei unter
@@ -8163,9 +7507,9 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
     def all_overlay_windows(self):
         """0.4.9.1: alle Overlay-Fenster, die es aktuell gibt."""
         out = []
-        for a in ("overlay_window", "tire_overlay_window", "pedal_overlay_window",
+        for a in ("overlay_window",
                   "limit_overlay_window", "brake_overlay_window",
-                  "fuel_overlay_window", "ffb_overlay_window", "pit_overlay_window",
+                  "fuel_overlay_window", "pit_overlay_window",
                   "delta_overlay_window", "gapline_overlay_window", "laptime_overlay_window", "damage_overlay_window",
                   "flag_overlay_window", "lapgraph_overlay_window", "overtake_overlay_window",
                   "blindspot_overlay_window",
@@ -8301,10 +7645,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
 
     def toggle_fuel_overlay(self):
         self._toggle_simple_overlay("fuel_overlay_window", FuelOverlayWindow, "Sprit-Overlay")
-
-    def toggle_ffb_overlay(self):
-        self._toggle_simple_overlay("ffb_overlay_window", FFBOverlayWindow, "FFB-Overlay (Doppelklick = Statistik zuruecksetzen)")
-
     def toggle_limit_overlay(self):
         if self.limit_overlay_window is None:
             self.limit_overlay_window = LimitOverlayWindow()
@@ -8338,7 +7678,7 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             self.overlay_window.update_from_main(self)
             self.overlay_window.show()
             self.overlay_window.raise_()
-            self.log.append("Monitor-Overlay geöffnet. Singleton aktiv: nur ein Coach-Overlay; Reifen-Overlay bleibt separat möglich.")
+            self.log.append("Monitor-Overlay geöffnet. Singleton aktiv: nur ein Coach-Overlay.")
         self._sync_overlay_menu_checks()  # 0.3.2.0
 
     def refresh_overlay(self):
@@ -8360,14 +7700,9 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
 
         if _ov_open(self.overlay_window):
             self.overlay_window.update_from_main(self)
-        if _ov_open(self.tire_overlay_window):
-            self.tire_overlay_window.update_from_main(self)
-        if _ov_open(self.pedal_overlay_window):
-            self.pedal_overlay_window.update_from_main(self)
         if _ov_open(self.limit_overlay_window):
             self.limit_overlay_window.update_from_main(self)
         for _a in ("brake_overlay_window",
-                   "fuel_overlay_window", "ffb_overlay_window",
                    "pit_overlay_window", "delta_overlay_window", "gapline_overlay_window",
                    "laptime_overlay_window", "damage_overlay_window",
                    "flag_overlay_window", "lapgraph_overlay_window", "overtake_overlay_window",
@@ -8677,22 +8012,12 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         self.last_snapshot_hotkey_ts = now
         self.snapshot(silent=False)
 
-    def toggle_tire_overlay_hotkey(self):
-        # F6: separates Reifen-Overlay. Debounce gegen Stream-Deck/Key-Repeat.
-        now = datetime.now().timestamp()
-        if now - getattr(self, "last_tire_overlay_hotkey_ts", 0.0) < 1.0:
-            self.log.append("F6 ignoriert: Tastendruck-Doppelung verhindert.")
-            return
-        self.last_tire_overlay_hotkey_ts = now
-        self.cleanup_duplicate_tire_overlays()
-        self.toggle_tire_overlay()
-
     def setup_hotkeys(self):
         # Unter Windows nutzen wir ausschließlich den Polling-Hotkey.
         # Sonst feuern QShortcut + GetAsyncKeyState parallel und Stream Deck kann doppelt auslösen
         # oder Overlay-Fenster scheinbar doppelt öffnen.
         # 0.2.5: Die Tasten kommen aus der frei belegbaren Konfiguration (hotkeys.json).
-        for _attr in ("shortcut_tire_overlay", "shortcut_auto_bestlap", "shortcut_record",
+        for _attr in ("shortcut_auto_bestlap", "shortcut_record",
                       "shortcut_snapshot", "shortcut_overlay", "shortcut_live_coach",
                       "shortcut_brake_coach",
                       "shortcut_corner_overlay"):
@@ -8703,18 +8028,16 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
                 except Exception:
                     pass
         if sys.platform.startswith("win"):
-            self.shortcut_tire_overlay = None
             self.shortcut_auto_bestlap = None
             self.shortcut_record = None
             self.shortcut_snapshot = None
             self.shortcut_overlay = None
             self.shortcut_live_coach = None
             self.shortcut_brake_coach = None
-            self.log.append("App-Hotkeys unter Windows deaktiviert: nutze nur Windows-Global-Polling gegen Doppeltrigger. " + self.hotkey_config.get("tire_overlay", "F6") + "=Reifen-Overlay.")
+            self.log.append("App-Hotkeys unter Windows deaktiviert: nutze nur Windows-Global-Polling gegen Doppeltrigger.")
             return
 
         bindings = [
-            ("shortcut_tire_overlay", "tire_overlay", self.toggle_tire_overlay_hotkey),
             ("shortcut_auto_bestlap", "auto_bestlap", self.toggle_auto_bestlap_hotkey),
             ("shortcut_record", "record", self.toggle_recording_hotkey),
             ("shortcut_record_pause", "record_pause", self.toggle_pause_recording_hotkey),
@@ -8867,7 +8190,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         # 0.2.5: Tasten kommen aus der frei belegbaren Hotkey-Konfiguration.
         # VK codes: F1=0x70..F24=0x87, 0=0x30..9=0x39 (siehe hotkey_vk()).
         handlers = {
-            "tire_overlay": self.toggle_tire_overlay_hotkey,
             "auto_bestlap": self.toggle_auto_bestlap_hotkey,
             "record": self.toggle_recording_hotkey,
             "record_pause": self.toggle_pause_recording_hotkey,
@@ -9170,8 +8492,8 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             return None
         # 0.3.1.1-Fix: offizielle Rundenzeit aus ALLEN Zeilen berechnen -
         # lap_time_previous_self steht erst in der Folgerunde. Mit nur den
-        lap_samples fehlte die Folgerunde und der Fallback lieferte die Zeit
-        der VORRUNDEN (Lap N-1), waehrend Dateiname/Log die richtige Zeit nutzten.
+        # lap_samples fehlte die Folgerunde und der Fallback lieferte die Zeit
+        # der VORRUNDEN (Lap N-1), waehrend Dateiname/Log die richtige Zeit nutzten.
         lap_time = self.estimated_lap_time_from_rows(source_rows, lap.lap_number)
         meta = {
             "format": "pitboss_r3e_reference_v1",
@@ -9586,7 +8908,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             pass
         self.update_live_smooth_lap_clock(s)  # 0.5.9.26
         self.write_live_log_row(s)  # 0.5.9.26
-        self.maybe_autoshow_tire_overlay(s)
         self.update_live_lap_buffer(s)
         self.update_corner_name_overlay()  # 0.2.37: Kurven-Namen-Overlay live aktualisieren
         # 0.2.0: Live-Delta baut Segmente aus der laufenden Runde - ca. 3 Hz reichen voellig.
@@ -11700,7 +11021,7 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         # Sicherheitsnetz: auch Overlays auswaendiger Referenzen (Duplikate) schliessen
         try:
             for w in QApplication.topLevelWidgets():
-                if isinstance(w, OverlayWindow) or isinstance(w, TireOverlayWindow):
+                if isinstance(w, OverlayWindow):
                     try:
                         w.close()
                         w.deleteLater()
