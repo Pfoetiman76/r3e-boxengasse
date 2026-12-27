@@ -93,7 +93,11 @@ DEFAULTS = {
     "vr_backdrop": 0,         # dunkler Hintergrund hinter jedem Overlay
                               # in Prozent (0 = aus); hebt die Schrift in
                               # der VR vom Rennbild ab (0.4.0.3)
-    "vr_hidden": [],          # Overlay-Klassen "nur Monitor" (nicht spiegeln)
+    "vr_hidden": [            # 0.3.1.1: Marcels Wunsch - nur Monitor,
+                              # nicht in die VR spiegeln
+        "TireOverlayWindow",
+        "PedalOverlayWindow",
+        "FFBOverlayWindow"],  # Overlay-Klassen "nur Monitor" (nicht spiegeln)
     "vr_vronly": [            # 0.3.1.1: PitBoss-Layout
         "BlindSpotOverlayWindow",
         "CoachStrategyWindow",
