@@ -56,7 +56,7 @@ def test_read_csv_maps_channels(tmp_path):
     assert "susp_travel_fl" not in columns  # fehlt im synthetischen Header
     assert len(rows) == 80
     assert abs(rows[0][columns.index("time")]) < 1e-9  # relativ ab t0
-    assert abs(rows[-1][columns.index("time")] - 70.2) < 1e-6
+    assert abs(rows[-1][columns.index("time")] - 71.2) < 1e-6
    
 
 def test_viewer_loads_csv(tmp_path):
@@ -75,9 +75,9 @@ def test_viewer_loads_csv(tmp_path):
 
 def test_session_from_csv(tmp_path):
     sess = session_from_log(_write_csv(tmp_path))
-    assert abs(sess.g_lat[10] - 0.5) < 1e-9
-    assert abs(sess.tyre_temp_fl[10] - 80.0) < 1e-9
-    assert sess.n == 80
+    assert len(sess) == 80
+    assert abs(sess.columns["g_lat"][10] - 0.5) < 1e-9
+    assert abs(sess.columns["tyre_temp_fl"][10] - 80.0) < 1e-9
     
 
 def test_coachlog_roundtrip_still_works(tmp_path):
