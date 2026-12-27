@@ -19,12 +19,19 @@ HDR = [
 
 
 def _csv_text():
-    """Runde 1: 40 Samples, Runde 2: 38 Samples (1 s Abstand, 80 m/Sample)."""
+    """2 Runden à 40 Samples, je 3200 m Strecke.
+
+    Runde 2 fährt mit 0,8 s Sample-Abstand und ist damit eindeutig
+    schneller (31,2 s vs. 39 s) — bei identischen Zeiten wäre min()
+    nicht deterministisch.
+    """
     lines = [",".join(HDR)]
     base = datetime(2026, 12, 26, 19, 0, 0)
-    for lap, n in ((1, 40), (2, 38)):
-        for i in range(n):
-            ts = (base + timedelta(seconds=(lap - 1) * 40 + i)).isoformat()
+    t = 0.0
+    for lap, dt in ((1, 1.0), (2, 0.8)):
+        for i in range(40):
+            ts = (base + timedelta(seconds=t)).isoformat()
+            t += dt
             lines.append(
                 f"{ts},306,Testtrack,Testcar,{lap},{i * 80.0:.3f},{i:.3f},"
                 f"120.0,{10.0 + i:.2f},5.0,20.0,0.1,0.9,0.0,0.5,-0.2,"
@@ -47,9 +54,9 @@ def test_read_csv_maps_channels(tmp_path):
                  "lap_distance", "lap_no", "g_lat", "tyre_temp_fl"):
         assert name in columns, name
     assert "susp_travel_fl" not in columns  # fehlt im synthetischen Header
-    assert len(rows) == 78
+    assert len(rows) == 80
     assert abs(rows[0][columns.index("time")]) < 1e-9  # relativ ab t0
-    assert abs(rows[-1][columns.index("time")] - 77.0) < 1e-6
+    assert abs(rows[-1][columns.index("time")] - 70.2) < 1e-6
    
 
 def test_viewer_loads_csv(tmp_path):
@@ -59,10 +66,10 @@ def test_viewer_loads_csv(tmp_path):
     assert len(laps) == 2
     fastest = min(laps, key=lambda l: l.lap_time)
     assert fastest.lap_no == 2
-    assert fastest.lap_time < 40.0
-    assert fastest.end - fastest.start == 38
+    assert abs(fastest.lap_time - 31.2) < 1.0
+    assert fastest.end - fastest.start == 40
     assert abs(vd.x[fastest.start] - 10.0) < 1e-6
-    assert abs(vd.x[fastest.end - 1] - 47.0) < 1e-6
+    assert abs(vd.x[fastest.end - 1] - 49.0) < 1e-6
     assert vd.fastest is fastest
     
 
@@ -70,7 +77,7 @@ def test_session_from_csv(tmp_path):
     sess = session_from_log(_write_csv(tmp_path))
     assert abs(sess.g_lat[10] - 0.5) < 1e-9
     assert abs(sess.tyre_temp_fl[10] - 80.0) < 1e-9
-    assert sess.n == 78
+    assert sess.n == 80
     
 
 def test_coachlog_roundtrip_still_works(tmp_path):
