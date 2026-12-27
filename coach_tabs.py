@@ -440,7 +440,11 @@ class WheelTempPlot(QWidget):
 
 
 class ViewerTab(QWidget):
-    """Runden-Auswahl + 3D-Replay-Export (Runde A vs. schnellste Runde)."""
+    """Runden-Auswahl + 3D-Replay-Export (Runde A vs. schnellste Runde).
+
+    Akzeptiert .coachlog (Setup-Coach) UND Boxengasse-Live-CSV
+    (r3e_live_recorder_samples_*.csv) — read_log mappt letztere.
+    """
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -486,8 +490,8 @@ class ViewerTab(QWidget):
 
     def _pick(self):
         p, _ = QFileDialog.getOpenFileName(
-            self, "Coachlog wählen", str(data_dir() / "recordings"),
-            "Coachlog (*.coachlog);;Alle Dateien (*)")
+            self, "Coachlog oder Boxengasse-CSV wählen", str(data_dir() / "recordings"),
+            "Coachlog (*.coachlog);;Boxengasse-CSV (*.csv);;Alle Dateien (*)")
         if not p:
             return
         try:

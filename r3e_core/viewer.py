@@ -14,6 +14,8 @@ Design (20.12., festgelegt):
 
 Lädt direkt .coachlog (44 Spalten); alte 24-Spalten-Logs ohne
 pos_x/pos_z/lap_distance werden abgelehnt (Viewer braucht Positionen).
+0.3.1.1: Lädt auch die Boxengasse-Live-CSV (read_log mappt sie auf
+dieselben normalisierten Kanalnamen).
 """
 
 import math
