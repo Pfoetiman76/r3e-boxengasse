@@ -85,8 +85,10 @@ def test_coachlog_roundtrip_still_works(tmp_path):
     meta, columns, units, rows = read_log(_write_csv(tmp_path))
     p = tmp_path / "roundtrip.coachlog"
     logdata.write_log(p, meta, columns, units, rows)
+    assert p.read_text(encoding="utf-8").startswith("[coachlog]")
     meta2, columns2, units2, rows2 = read_log(p)
-    assert meta2["format"] != "boxengasse_csv"
     assert columns2 == columns
     assert len(rows2) == len(rows)
     assert all(abs(a - b) < 1e-9 for a, b in zip(rows[0], rows2[0]))
+    assert meta2["track"] == meta["track"]
+    assert meta2["vehicle"] == meta["vehicle"]
