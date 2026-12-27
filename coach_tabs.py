@@ -224,22 +224,38 @@ class RecordTab(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._refresh)
         self.timer.start(1000)
+        # 0.3.1.2: Auto-Start der Aufzeichnung mit der App (nach dem ersten
+        # Event-Loop-Zyklus, damit das Fenster sofort steht).
+        QTimer.singleShot(0, self._auto_start)
 
     def _pick_dir(self):
         d = QFileDialog.getExistingDirectory(self, "Zielordner", self.dir_label.text())
         if d:
             self.dir_label.setText(d)
 
-    def _toggle(self):
-        if self.recorder is not None:
-            self.recorder.stop()
-            self.start_btn.setText("Aufzeichnung starten")
-            return
+    def _start(self):
         from r3e_core.recorder import Recorder
         self.recorder = Recorder(out_dir=self.dir_label.text())
         self.thread = threading.Thread(target=self.recorder.run, daemon=True)
         self.thread.start()
         self.start_btn.setText("Aufzeichnung stoppen")
+
+    def _auto_start(self):
+        # 0.3.1.2: Aufzeichnung startet automatisch mit der App (Marcels
+        # Wunsch). Der Recorder wartet im STATE_WAITING auf RaceRoom und
+        # zeichnet los, sobald Telemetrie kommt - ganz ohne Klick.
+        if self.recorder is None:
+            try:
+                self._start()
+            except Exception as e:
+                self.status_label.setText(f"Auto-Start fehlgeschlagen: {e}")
+
+    def _toggle(self):
+        if self.recorder is not None:
+            self.recorder.stop()
+            self.start_btn.setText("Aufzeichnung starten")
+            return
+        self._start()
 
     def _refresh(self):
         if self.recorder is None:
