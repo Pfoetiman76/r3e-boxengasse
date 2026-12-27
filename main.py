@@ -1884,124 +1884,6 @@ class GapLineOverlayWindow(OverlayStyleMixin, QWidget):
         p.end()
 
 
-class LapTimeOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.5.1.0: Rundenzeiten im neuen Design (Bild 1) - links ein Delta-Ring,
-    rechts ein Streifen AKTUELL / DELTA / SESSION-BEST / PROGNOSE. Delta = Live-
-    Delta zur Session-Bestrunde (gruen = schneller). Prognose = Bestzeit + Delta."""
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Rundenzeiten Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(440, 96)
-        self.setMinimumSize(380, 80)
-        self._d = None
-        self._delta = 0.0
-        self._clock_anchor_raw = None   # 0.5.9.26: fuer Echtzeit-Extrapolation, s.u.
-        self._clock_anchor_ts = None
-        self._drag = None
-        self._self_timer = QTimer(self)  # eigener Repaint-Takt, laeuft nur bei sichtbarem Fenster
-        self._self_timer.setInterval(50)  # 20 Hz: AKTUELL laeuft per time.monotonic() weich weiter
-        self._self_timer.timeout.connect(self._self_tick)
-
-    def _self_tick(self):  # 0.5.9.26
-        if self.isVisible():
-            self.update()  # paintEvent extrapoliert AKTUELL frisch per time.monotonic()
-
-    def showEvent(self, ev):
-        OverlayStyleMixin.showEvent(self, ev)
-        self._self_timer.start()  # 0.2.0: Repaint-Takt nur solange das Fenster sichtbar ist
-
-    def hideEvent(self, ev):
-        self._self_timer.stop()
-        try:
-            super().hideEvent(ev)
-        except Exception:
-            pass
-
-    def update_from_main(self, main):
-        self._d = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        self._clock_anchor_raw = getattr(main, "_live_clock_anchor_raw", None)  # 0.5.9.26
-        self._clock_anchor_ts = getattr(main, "_live_clock_anchor_ts", None)
-        try:
-            self._delta = float(getattr(main, "live_delta_s", 0.0) or 0.0)
-        except Exception:
-            self._delta = 0.0
-        self.update()
-
-    def mousePressEvent(self, ev): self._drag_start(ev)
-    def mouseMoveEvent(self, ev): self._drag_move(ev)
-    def mouseReleaseEvent(self, ev): self._drag = None
-
-    def paintEvent(self, _):
-        # 0.2.0: neu im RaceRoom-Stil. Kein Delta-Ring mehr (teure Boegen bei 20 Hz),
-        # stattdessen grosse Delta-Zahl, drei Zeitspalten und ein schmaler Delta-Balken.
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        s = self._d
-        green = QColor("#3fb950"); red = QColor("#f85149")
-        delta = self._delta
-        dcol = green if delta <= 0 else red
-        pad = 14
-        bar_h = 6
-        bar_y = h - bar_h - 9
-        body_h = bar_y - 8
-
-        if s is None:
-            p.setPen(self._muted()); p.setFont(QFont("Segoe UI", 9, QFont.DemiBold))
-            p.drawText(QRectF(pad, 0, w - 2 * pad, h), Qt.AlignVCenter | Qt.AlignLeft, "RUNDENZEITEN – warte auf Telemetrie")
-            p.end(); return
-
-        cur = (self._clock_anchor_raw + (time.monotonic() - self._clock_anchor_ts)) \
-              if self._clock_anchor_raw is not None and self._clock_anchor_ts is not None \
-              else float(getattr(s, "current_lap_time", 0.0) or 0.0)
-        cur = max(0.0, cur)
-        best = float(getattr(s, "best_lap_time", 0.0) or 0.0)
-        last = float(getattr(s, "last_lap_time", 0.0) or 0.0)
-        pred = (best + delta) if best > 0 else last
-
-        lab_font = QFont("Segoe UI", 7, QFont.DemiBold)
-        dw = min(140.0, w * 0.28)
-        # Delta-Block links
-        p.setFont(lab_font); p.setPen(self._muted())
-        p.drawText(QRectF(pad, 8, dw, 13), Qt.AlignLeft | Qt.AlignVCenter, "DELTA")
-        dtxt = f"{delta:+.2f}"
-        p.setFont(_fit_font(dtxt, dw, body_h - 14, 26)); p.setPen(dcol)
-        p.drawText(QRectF(pad, 22, dw, body_h - 14), Qt.AlignLeft | Qt.AlignVCenter, dtxt)
-        # Trenner
-        p.setPen(QPen(self._border(), 1)); p.drawLine(int(pad + dw + 4), 10, int(pad + dw + 4), int(bar_y - 4))
-        # Zeitspalten
-        x = pad + dw + 14
-        cw = (w - x - pad) / 3.0
-        cells = (
-            ("AKTUELL", fmt_lap_time(cur) if cur > 0 else "--:--.---", self._fg()),
-            ("BESTE", fmt_lap_time(best) if best > 0 else "--:--.---", self._fg()),
-            ("PROGNOSE", fmt_lap_time(pred) if pred > 0 else "--:--.---", green if delta <= 0 else red),
-        )
-        vfont = _fit_font("8:88.888", cw - 6, body_h - 14, 16)
-        for label, val, col in cells:
-            p.setFont(lab_font); p.setPen(self._muted())
-            p.drawText(QRectF(x, 8, cw, 13), Qt.AlignLeft | Qt.AlignVCenter, label)
-            p.setFont(vfont); p.setPen(col)
-            p.drawText(QRectF(x, 22, cw, body_h - 14), Qt.AlignLeft | Qt.AlignVCenter, val)
-            x += cw
-        # Delta-Balken (+-2 s): links = schneller (gruen), rechts = langsamer (rot)
-        bx = pad; bw = w - 2 * pad
-        p.setPen(Qt.NoPen); p.setBrush(self._trackcol()); p.drawRect(QRectF(bx, bar_y, bw, bar_h))
-        frac = max(-1.0, min(1.0, delta / 2.0))
-        mid = bx + bw / 2.0
-        p.setBrush(dcol)
-        if frac >= 0:
-            p.drawRect(QRectF(mid, bar_y, frac * bw / 2.0, bar_h))
-        else:
-            p.drawRect(QRectF(mid + frac * bw / 2.0, bar_y, -frac * bw / 2.0, bar_h))
-        p.setBrush(self._fg()); p.drawRect(QRectF(mid - 1, bar_y - 2, 2, bar_h + 4))
-        p.end()
-
 class FlagOverlayWindow(OverlayStyleMixin, QWidget):
     """0.5.1.0: Flaggen-Overlay im LED-Matrix-Stil (Bild 2). Quelle: mGamePhase,
     mYellowFlagState, mSectorFlag[eigener Sektor] und das fahrzeugeigene mFlag
@@ -2087,82 +1969,6 @@ class FlagOverlayWindow(OverlayStyleMixin, QWidget):
                                      cell * 0.76, cell * 0.76))
         p.setFont(QFont("Segoe UI", 10, QFont.Bold)); p.setPen(self._fg())
         p.drawText(QRectF(0, h - 20, w, 16), Qt.AlignCenter, self._label)
-        p.end()
-
-
-class LapGraphOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.5.1.0: Rundenzeiten-Graph (Bild 3). Sammelt abgeschlossene Rundenzeiten
-    (Erkennung ueber Rundenwechsel) und zeichnet sie als Linie; gruen = saubere
-    schnelle Runde, rot = langsam/Ausreisser. Overlay-lokale Historie."""
-
-    MAXN = 24
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Rundenzeiten-Graph")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(300, 190)
-        self.setMinimumSize(220, 140)
-        self._times = []
-        self._last_lap = None
-        self._drag = None
-
-    def update_from_main(self, main):
-        s = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        if s is not None:
-            lap = int(getattr(s, "lap_number", 0) or 0)
-            last = float(getattr(s, "last_lap_time", 0.0) or 0.0)
-            if self._last_lap is None:
-                self._last_lap = lap
-            elif lap != self._last_lap:
-                self._last_lap = lap
-                if 20.0 < last < 1800.0:
-                    self._times.append(last)
-                    if len(self._times) > self.MAXN:
-                        del self._times[0:len(self._times) - self.MAXN]
-        self.update()
-
-    def mousePressEvent(self, ev): self._drag_start(ev)
-    def mouseMoveEvent(self, ev): self._drag_move(ev)
-    def mouseReleaseEvent(self, ev): self._drag = None
-
-    def paintEvent(self, _):
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        self._draw_title(p, QRectF(12, 6, w - 20, 16), "RUNDENZEITEN-GRAPH")
-        ts = self._times
-        if len(ts) < 2:
-            p.setPen(self._muted()); p.setFont(QFont("Segoe UI", 9))
-            p.drawText(QRectF(0, h / 2 - 10, w, 20), Qt.AlignCenter, "sammle Rundenzeiten \u2026")
-            p.end(); return
-        best = min(ts)
-        lo = best * 0.98
-        hi = max(max(ts), best * 1.05)
-        ml, mr, mt, mb = 52, 12, 28, 20
-        pw = w - ml - mr; ph = h - mt - mb
-        def X(i): return ml + pw * (i / (len(ts) - 1))
-        def Y(v): return mt + ph * (1 - (v - lo) / (hi - lo + 1e-6))
-        p.setFont(QFont("Segoe UI", 7))
-        for k in range(4):
-            gy = mt + ph * k / 3.0
-            p.setPen(QPen(self._faint(45), 1, Qt.DotLine))
-            p.drawLine(QPointF(ml, gy), QPointF(w - mr, gy))
-            val = hi - (hi - lo) * k / 3.0
-            p.setPen(self._muted())
-            p.drawText(QRectF(2, gy - 7, ml - 6, 14), Qt.AlignRight | Qt.AlignVCenter, fmt_lap_time(val))
-        thr = best * 1.03
-        for i in range(1, len(ts)):
-            col = QColor("#3fb950") if ts[i] <= thr else QColor("#f85149")
-            p.setPen(QPen(col, 2))
-            p.drawLine(QPointF(X(i - 1), Y(ts[i - 1])), QPointF(X(i), Y(ts[i])))
-        for i, v in enumerate(ts):
-            col = QColor("#3fb950") if v <= thr else QColor("#f85149")
-            p.setBrush(col); p.setPen(Qt.NoPen)
-            p.drawEllipse(QRectF(X(i) - 3, Y(v) - 3, 6, 6))
         p.end()
 
 
@@ -4622,7 +4428,6 @@ class Main(QMainWindow):
         self.delta_overlay_window = None
         self.gapline_overlay_window = None  # 0.3.1.1: Abstand einzeilig (V/H in einer Zeile)
         self._fuel_calc_dlg = None  # 0.3.1.2: Sprit-Rechner (nicht-modal)
-        self.laptime_overlay_window = None
         self.damage_overlay_window = None
         self.overlay_style = self.load_overlay_style()  # 0.4.9.1
         self.brake_model = BrakeWearModel(config_path=str(BRAKE_MODEL_PATH))  # 0.4.9.2
@@ -4657,9 +4462,6 @@ class Main(QMainWindow):
         self.live_log_fh = None
         self.live_log_path = None
         self.live_log_row_count = 0
-        self.live_smooth_lap_time = None  # 0.5.9.26: eigener Echtzeit-Rundentimer, s.u.
-        self._live_clock_anchor_raw = None
-        self._live_clock_anchor_ts = None
         self._live_clock_lap = None
         self.live_lap_number = None
         self.live_lap_samples: List[Sample] = []
@@ -4787,8 +4589,6 @@ class Main(QMainWindow):
         _ov.addSeparator()
         _ov_toggle("Monitor-Overlay", self.toggle_overlay, "overlay_window")
         _ov.addSeparator()
-        _ov_toggle("Rundenzeiten (Delta/Prognose)", self.toggle_laptime_overlay, "laptime_overlay_window")
-        _ov_toggle("Rundenzeiten-Graph", self.toggle_lapgraph_overlay, "lapgraph_overlay_window")
         self.act_flag_overlay = _ov.addAction("Flaggen (auto bei Flagge)", self.toggle_flag_overlay)
         self.act_flag_overlay.setCheckable(True)
         self.act_flag_overlay.setChecked(bool(getattr(self, "flag_overlay_armed", False)))
@@ -5268,10 +5068,8 @@ class Main(QMainWindow):
                 "PitOverlayWindow": self.toggle_pit_overlay,
                 "DeltaOverlayWindow": self.toggle_delta_overlay,
                 "GapLineOverlayWindow": self.toggle_gapline_overlay,
-                "LapTimeOverlayWindow": self.toggle_laptime_overlay,
                 "DamageOverlayWindow": self.toggle_damage_overlay,
                 "FlagOverlayWindow": self.toggle_flag_overlay,
-                "LapGraphOverlayWindow": self.toggle_lapgraph_overlay,
                 "OvertakeOverlayWindow": self.toggle_overtake_overlay,
                 "BlindSpotOverlayWindow": self.toggle_blindspot_overlay,
                 "CornerNameOverlayWindow": self.toggle_corner_name_overlay,
@@ -6709,10 +6507,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
     def toggle_gapline_overlay(self):
         # 0.3.1.1: Abstand vorn/hinten in einer Zeile: 'V -1,234 <-> H +0,567'.
         self._toggle_simple_overlay("gapline_overlay_window", GapLineOverlayWindow, "Abstand einzeilig")
-
-    def toggle_laptime_overlay(self):
-        self._toggle_simple_overlay("laptime_overlay_window", LapTimeOverlayWindow, "Rundenzeiten-Overlay")
-
     def toggle_damage_overlay(self):
         self._toggle_simple_overlay("damage_overlay_window", DamageOverlayWindow, "Schaden-Overlay")
 
@@ -6750,10 +6544,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
                 w.hide()
             self.log.append("Flaggen-Overlay aus.")
         self._sync_overlay_menu_checks()  # 0.3.2.0
-
-    def toggle_lapgraph_overlay(self):
-        self._toggle_simple_overlay("lapgraph_overlay_window", LapGraphOverlayWindow, "Rundenzeiten-Graph")
-
     def toggle_overtake_overlay(self):
         self._toggle_simple_overlay("overtake_overlay_window", OvertakeOverlayWindow, "Überholalarm")
 
@@ -7510,8 +7300,8 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         for a in ("overlay_window",
                   "limit_overlay_window", "brake_overlay_window",
                   "fuel_overlay_window", "pit_overlay_window",
-                  "delta_overlay_window", "gapline_overlay_window", "laptime_overlay_window", "damage_overlay_window",
-                  "flag_overlay_window", "lapgraph_overlay_window", "overtake_overlay_window",
+                  "delta_overlay_window", "gapline_overlay_window", "damage_overlay_window",
+                  "flag_overlay_window", "overtake_overlay_window",
                   "blindspot_overlay_window",
                   "corner_name_overlay_window",
                   "coach_strategy_window"):  # 0.5.10
@@ -7704,8 +7494,8 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             self.limit_overlay_window.update_from_main(self)
         for _a in ("brake_overlay_window",
                    "pit_overlay_window", "delta_overlay_window", "gapline_overlay_window",
-                   "laptime_overlay_window", "damage_overlay_window",
-                   "flag_overlay_window", "lapgraph_overlay_window", "overtake_overlay_window",
+                   "damage_overlay_window",
+                   "flag_overlay_window", "overtake_overlay_window",
                    "blindspot_overlay_window",
                    "coach_strategy_window"):  # 0.5.10
             _w = getattr(self, _a, None)
@@ -8784,56 +8574,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             return False
         return True
 
-    def update_live_smooth_lap_clock(self, s: Sample):
-        """0.5.9.27 (Fix von 0.5.9.26): main.lap_time_current_self (current_lap_time) kommt aus
-        dem RaceRoom-Scoring-Block, der in groesseren Schritten aktualisiert als die
-        Telemetrie -> im Rundenzeiten-Overlay "AKTUELL" blieb der Wert zwischendurch
-        kurz stehen statt smooth mitzulaufen, obwohl wir selbst mit vollen 10 Hz pollen.
-        0.5.9.26 hatte dafuer eine eigene Echtzeit-Uhr per time.monotonic() gebaut, die
-        sich resynct, sobald der Sim-Rohwert um mehr als 0.35s von unserer eigenen
-        Hochrechnung abweicht.
-        BUGFIX 0.5.9.27: genau dieser Resync war die Ursache fuer Marcels ~4s-zu-
-        kleine Anzeige. Der Sim-Rohwert aktualisiert offenbar nur alle paar Sekunden
-        und ist DANN noch der Stand von vor der Aktualisierungsluecke (kein neuer,
-        aktueller Wert, sondern ein "frisch eingetroffener alter" Wert) -> unsere
-        eigene, bereits weiter fortgeschrittene Uhr wurde bei jedem Sim-Update auf
-        diesen niedrigeren Stand zurueckgeworfen und driftete dadurch systematisch
-        nach unten. Echte Rundenzeit kann innerhalb derselben Runde nie zurueck-
-        springen -> Resync jetzt NUR noch vorwaerts: der Rohwert darf unsere Uhr
-        NACHZIEHEN (falls wir mal zu langsam liefen), aber niemals zurueckdrehen.
-        Rueckwaerts-Reset ausschliesslich bei echtem Rundenwechsel/Reset/Erststart.
-        """
-        try:
-            raw = float(getattr(s, "current_lap_time", 0.0) or 0.0)
-            lap = int(getattr(s, "lap_number", 0) or 0)
-        except Exception:
-            self.live_smooth_lap_time = None
-            return
-        now = time.monotonic()
-        anchor_raw = self._live_clock_anchor_raw
-        anchor_ts = self._live_clock_anchor_ts
-        hard_reset = (
-            raw <= 0.0
-            or lap != self._live_clock_lap
-            or anchor_raw is None
-            or anchor_ts is None
-        )
-        if hard_reset:
-            self._live_clock_anchor_raw = raw
-            self._live_clock_anchor_ts = now
-            self._live_clock_lap = lap
-            self.live_smooth_lap_time = raw
-            return
-        predicted = anchor_raw + (now - anchor_ts)
-        if raw > predicted + 0.02:
-            # Sim-Rohwert hat unsere Hochrechnung eingeholt/ueberholt -> nach VORNE
-            # nachziehen (z.B. nach kurzem Frame-Haenger). Niemals rueckwaerts.
-            self._live_clock_anchor_raw = raw
-            self._live_clock_anchor_ts = now
-            self.live_smooth_lap_time = raw
-        else:
-            self.live_smooth_lap_time = predicted
-
     def live_tick(self):
         """Live-Abfrage für Overlay, unabhängig vom Recording.
         Liest RaceRoom_Data, schreibt aber keine Export-/Recording-Samples.
@@ -8906,7 +8646,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             set_tire_temp_window(s.tire_temp_cold_c, s.tire_temp_opt_c, s.tire_temp_hot_c)
         except Exception:
             pass
-        self.update_live_smooth_lap_clock(s)  # 0.5.9.26
         self.write_live_log_row(s)  # 0.5.9.26
         self.update_live_lap_buffer(s)
         self.update_corner_name_overlay()  # 0.2.37: Kurven-Namen-Overlay live aktualisieren
