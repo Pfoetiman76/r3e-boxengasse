@@ -572,9 +572,6 @@ QLabel#verLabel { color: @MUTED@; font-size: 11px; background: transparent; padd
 QPushButton#navBtn { padding: 0 22px; min-height: 44px; max-height: 44px; border: none; border-radius: 0; background: @NAV@; color: @NAV_TXT@; font-weight: 600; font-size: 12px; }
 QPushButton#navBtn:hover { background: @NAV_H@; color: @NAV_TXT@; }
 QPushButton#navBtn:checked { background: @NAV_ON@; color: @NAV_ON_TXT@; }
-QPushButton#navArrow { padding: 0; min-width: 40px; max-width: 40px; min-height: 44px; max-height: 44px; border: none; border-radius: 0; background: @NAV@; color: @NAV_TXT@; font-size: 20px; font-weight: 400; }
-QPushButton#navArrow:hover { background: @NAV_H@; }
-QPushButton#navArrow:disabled { background: transparent; color: @MUTED@; }
 QTabWidget::pane { border: none; border-top: 1px solid @LINE@; background: transparent; top: -1px; }
 QTabBar::tab { background: transparent; color: @MUTED@; padding: 9px 18px; margin-right: 2px; border: none; border-bottom: 2px solid transparent; font-weight: 700; }
 QTabBar::tab:hover { color: @TEXT@; }
@@ -1881,94 +1878,6 @@ class GapLineOverlayWindow(OverlayStyleMixin, QWidget):
         _txt(QRectF(w - 8 - zw, 0, zw, h), Qt.AlignVCenter | Qt.AlignRight, h_txt, col_behind, f_h)
         _txt(QRectF((w - mid) / 2.0, 0, mid, h), Qt.AlignCenter, "\u2194",
              QColor("#16161a") if light else QColor("#ffffff"), f_a)
-        p.end()
-
-
-class FlagOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.5.1.0: Flaggen-Overlay im LED-Matrix-Stil (Bild 2). Quelle: mGamePhase,
-    mYellowFlagState, mSectorFlag[eigener Sektor] und das fahrzeugeigene mFlag
-    (6 = blau). Prioritaet: Ziel > Rot > Voll-Gelb > Blau > lokal Gelb > Weiss >
-    Gruen. Selbst-diagnostizierend ohne Session."""
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Flaggen Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(150, 150)
-        self.setMinimumSize(90, 90)
-        self._flag = "none"; self._label = "\u2014"; self._drag = None
-
-    def update_from_main(self, main):
-        s = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        self._flag, self._label = self._decide(s)
-        self.update()
-
-    @staticmethod
-    def _decide(s):
-        if s is None:
-            return "none", "\u2014"
-        phase = int(getattr(s, "game_phase", 0) or 0)
-        yfs = int(getattr(s, "yellow_flag_state", 0) or 0)
-        pf = int(getattr(s, "player_flag", 0) or 0)
-        # 0.5.9.28: sector_flag_0/1/2 (mSectorFlag) rausgenommen - bei Marcel per Live-Log
-        # bestaetigt konstant 11 ueber eine komplette Session ohne jede Abweichung, obwohl
-        # yellow_flag_state/game_phase/player_flag die ganze Zeit korrekt "kein Flag" zeigten.
-        # Die alte "jeder Wert != 0 = GELB (LOKAL)"-Regel loeste dadurch DAUERHAFT falsch aus.
-        # Ohne verlaessliche Doku, welches Bit wirklich "lokale Gelbflagge" bedeutet, ist das
-        # Feld hier nicht mehr vertrauenswuerdig auswertbar -> Check entfernt statt geraten.
-        if phase == 8:
-            return "checkered", "ZIEL"
-        if yfs == 7:
-            return "red", "ROT"
-        if phase == 6 or yfs in (1, 2, 3, 4, 6):
-            return "yellow", "GELB"
-        if pf == 6:
-            return "blue", "BLAU"
-        if yfs == 5:
-            return "white", "WEISS"
-        if phase == 5:
-            return "green", "GR\u00dcN"
-        return "none", "\u2014"
-
-    def mousePressEvent(self, ev): self._drag_start(ev)
-    def mouseMoveEvent(self, ev): self._drag_move(ev)
-    def mouseReleaseEvent(self, ev): self._drag = None
-
-    def paintEvent(self, _):
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, False)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        base = {
-            "green": QColor("#2ecc40"), "yellow": QColor("#ffd400"),
-            "blue": QColor("#0a84ff"), "white": QColor("#eef1f5"),
-            "red": QColor("#ff3b30"), "checkered": QColor("#eef1f5"),
-            "none": QColor(60, 66, 74),
-        }[self._flag]
-        pad = 10
-        cols = 14
-        cell = (min(w, h) - 2 * pad) / cols
-        rows = max(1, int((h - 2 * pad - 20) / cell))
-        ox = (w - cols * cell) / 2.0
-        oy = pad
-        for r in range(rows):
-            for c in range(cols):
-                if self._flag == "checkered":
-                    col = QColor("#eef1f5") if (r + c) % 2 == 0 else QColor(30, 34, 40)
-                elif self._flag == "none":
-                    col = QColor(48, 54, 62)
-                else:
-                    col = QColor(base)
-                    if (r + c) % 3 == 0:
-                        col = col.darker(118)
-                p.setBrush(col); p.setPen(Qt.NoPen)
-                p.drawEllipse(QRectF(ox + c * cell + cell * 0.12,
-                                     oy + r * cell + cell * 0.12,
-                                     cell * 0.76, cell * 0.76))
-        p.setFont(QFont("Segoe UI", 10, QFont.Bold)); p.setPen(self._fg())
-        p.drawText(QRectF(0, h - 20, w, 16), Qt.AlignCenter, self._label)
         p.end()
 
 
@@ -4589,9 +4498,6 @@ class Main(QMainWindow):
         _ov.addSeparator()
         _ov_toggle("Monitor-Overlay", self.toggle_overlay, "overlay_window")
         _ov.addSeparator()
-        self.act_flag_overlay = _ov.addAction("Flaggen (auto bei Flagge)", self.toggle_flag_overlay)
-        self.act_flag_overlay.setCheckable(True)
-        self.act_flag_overlay.setChecked(bool(getattr(self, "flag_overlay_armed", False)))
         _ov_toggle("Überholalarm (hinten)", self.toggle_overtake_overlay, "overtake_overlay_window")
         _ov_toggle("Abstand & Distanz", self.toggle_delta_overlay, "delta_overlay_window")
         _ov_toggle("Abstand einzeilig", self.toggle_gapline_overlay, "gapline_overlay_window")  # 0.3.1.1: 'V -1,234 <-> H +0,567' in einer Zeile
@@ -4739,13 +4645,6 @@ class Main(QMainWindow):
         #      (aktiver Reiter weiss, die anderen dunkelgrau). Wird nach dem Anlegen der Tabs befuellt.
         navbar = QFrame(); navbar.setObjectName("navBar")
         self.nav_box = QHBoxLayout(navbar); self.nav_box.setContentsMargins(18, 12, 18, 0); self.nav_box.setSpacing(2)
-        self.nav_prev = QPushButton("\u2039"); self.nav_prev.setObjectName("navArrow")
-        self.nav_next = QPushButton("\u203a"); self.nav_next.setObjectName("navArrow")
-        self.nav_prev.setToolTip("Vorherige Ansicht"); self.nav_next.setToolTip("N\u00e4chste Ansicht")
-        self.nav_prev.clicked.connect(lambda: self.nav_step(-1))
-        self.nav_next.clicked.connect(lambda: self.nav_step(+1))
-        self.nav_box.addWidget(self.nav_prev); self.nav_box.addWidget(self.nav_next)
-        self.nav_box.addSpacing(10)
         outer.addWidget(navbar)
         content = QWidget(); content.setProperty("plain", True)
         layout = QVBoxLayout(content); layout.setContentsMargins(18, 12, 18, 12); layout.setSpacing(6)
@@ -5069,7 +4968,6 @@ class Main(QMainWindow):
                 "DeltaOverlayWindow": self.toggle_delta_overlay,
                 "GapLineOverlayWindow": self.toggle_gapline_overlay,
                 "DamageOverlayWindow": self.toggle_damage_overlay,
-                "FlagOverlayWindow": self.toggle_flag_overlay,
                 "OvertakeOverlayWindow": self.toggle_overtake_overlay,
                 "BlindSpotOverlayWindow": self.toggle_blindspot_overlay,
                 "CornerNameOverlayWindow": self.toggle_corner_name_overlay,
@@ -6109,16 +6007,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             lab.setStyleSheet("background:#101013; border-radius:2px; padding:4px 10px;")
         else:
             lab.setStyleSheet("background:transparent;")
-
-    def nav_step(self, delta):
-        """0.2.2: Pfeile der Navigation: eine Ansicht vor/zurueck (in Reihenfolge der Reiter)."""
-        keys = [k for k, b in self.nav_buttons.items() if not b.isHidden()]  # 0.2.10: versteckte (Einfache Ansicht) ueberspringen
-        cur = next((k for k, b in self.nav_buttons.items() if b.isChecked()), keys[0] if keys else None)
-        if cur is None:
-            return
-        i = max(0, min(len(keys) - 1, keys.index(cur) + delta))
-        self.show_view(keys[i])
-
     def apply_ui_mode(self):
         """0.2.10: Einfache Ansicht - Navi-Buttons der Nebenansichten verstecken/zeigen."""
         simple = getattr(self, "ui_simple", True)
@@ -6509,40 +6397,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         self._toggle_simple_overlay("gapline_overlay_window", GapLineOverlayWindow, "Abstand einzeilig")
     def toggle_damage_overlay(self):
         self._toggle_simple_overlay("damage_overlay_window", DamageOverlayWindow, "Schaden-Overlay")
-
-    def maybe_autoshow_flag_overlay(self, s):
-        # 0.5.5.0: Flaggen-Overlay nur zeigen, wenn das Spiel eine echte Flagge meldet
-        # (gelb/blau/weiss/rot/kariert). Gruen oder keine Flagge -> ausblenden.
-        if not getattr(self, "flag_overlay_armed", False):
-            return
-        try:
-            flag, _lbl = FlagOverlayWindow._decide(s)
-        except Exception:
-            flag = "none"
-        real = flag not in ("green", "none")
-        win = getattr(self, "flag_overlay_window", None)
-        if real:
-            if win is None:
-                win = FlagOverlayWindow(); self.flag_overlay_window = win
-                try:
-                    win.apply_overlay_style(getattr(self, "overlay_style", "transparent"))
-                except Exception:
-                    pass
-            win.update_from_main(self)
-            if not win.isVisible():
-                win.show(); win.raise_()
-        elif win is not None and win.isVisible():
-            win.hide()
-
-    def toggle_flag_overlay(self):
-        # 0.5.5.0: schaltet die automatische Flaggen-Anzeige scharf/aus.
-        self.flag_overlay_armed = not getattr(self, "flag_overlay_armed", False)
-        if self.flag_overlay_armed:            self.log.append("Flaggen-Overlay scharf: erscheint automatisch, sobald das Spiel eine Flagge zeigt.")
-        else:
-            w = getattr(self, "flag_overlay_window", None)
-            if w is not None and w.isVisible():
-                w.hide()
-            self.log.append("Flaggen-Overlay aus.")
         self._sync_overlay_menu_checks()  # 0.3.2.0
     def toggle_overtake_overlay(self):
         self._toggle_simple_overlay("overtake_overlay_window", OvertakeOverlayWindow, "Überholalarm")
@@ -7301,7 +7155,7 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
                   "limit_overlay_window", "brake_overlay_window",
                   "fuel_overlay_window", "pit_overlay_window",
                   "delta_overlay_window", "gapline_overlay_window", "damage_overlay_window",
-                  "flag_overlay_window", "overtake_overlay_window",
+                  "overtake_overlay_window",
                   "blindspot_overlay_window",
                   "corner_name_overlay_window",
                   "coach_strategy_window"):  # 0.5.10
@@ -7334,13 +7188,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         _vr_act = getattr(self, "act_vr_overlay", None)
         if _vr_act is not None:
             _vr_act.setChecked(getattr(self, "vr_board", None) is not None)
-        # Flaggen-Overlay: Haken = scharf geschaltet (erscheint automatisch).
-        act = getattr(self, "act_flag_overlay", None)
-        if act is not None:
-            try:
-                act.setChecked(bool(getattr(self, "flag_overlay_armed", False)))
-            except Exception:
-                pass
         # 0.4.3.3: Overlay-Sitzung sofort sichern - nach jedem Umschalten
         # (Menue/Hotkey), nicht erst beim App-Ende. So uebersteht sie auch
         # Absturz, Task-Manager oder den Neustart durchs Update.
@@ -7495,7 +7342,7 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         for _a in ("brake_overlay_window",
                    "pit_overlay_window", "delta_overlay_window", "gapline_overlay_window",
                    "damage_overlay_window",
-                   "flag_overlay_window", "overtake_overlay_window",
+                   "overtake_overlay_window",
                    "blindspot_overlay_window",
                    "coach_strategy_window"):  # 0.5.10
             _w = getattr(self, _a, None)
@@ -8700,7 +8547,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         self.brake_coach.update(s)
         self.update_sector_times(s)  # 0.4.9.0
         self.maybe_autoshow_pit_overlay(s)  # 0.4.9.1
-        self.maybe_autoshow_flag_overlay(s)  # 0.5.5.0
         self.brake_model.update(s)  # 0.4.9.2
         self.damage_model.update(s)  # 0.4.9.4
         self.update_brake_status()  # 0.4.9.4
