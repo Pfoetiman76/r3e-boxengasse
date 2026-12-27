@@ -402,20 +402,20 @@ def analyze_balance(session, ctx):
                 data={"band": b, "phase": "exit", "corners": len(cs),
                       "os_corners": len(exits), "worst_corner_km": worst.apex_dist}))
 
-    # 0.3.1.2: Banded Balance-Befunde je Regel/Phase zu EINEM Befund
-    # mit Band-Aufschluesselung mergen (Marcels Wunsch: alles zu
-    # balance_understeer zusammen, unterschieden nach Kurventempo).
-    out = _consolidate_balance(out)
-
     # Reifen: Rest-Grip-Spreizung (R3E: 1.0 = frisch) auf den letzten Runden
     out.extend(_grip_findings(session, ctx))
     # 0.3.x Weber: Roll-Erkennung (Federweg-Spreizung aussen/innen
     # gegen die Geraden-Basis) — koppelt in der Advice mit der Balance.
     out.extend(_roll_findings(session, ctx))
+    # 0.3.1.2: Banded Balance-Befunde je Regel/Phase und Roll-Befunde
+    # je Achse zu EINEM Befund mergen (Marcels Wunsch: alles zu einer
+    # Sache zusammen, Balance nach Kurventempo, Roll nach Achse).
+    out = _consolidate_balance(out)
     return out
 
 
 _BAND_ORDER = ("slow", "mid", "fast")
+_AXLE_ORDER = ("front", "rear")
 _SEV_RANK = {"high": 0, "medium": 1, "low": 2}
 
 
@@ -438,12 +438,18 @@ def _consolidate_balance(out):
     groups = {}
     order = []
     for f in out:
-        if f.rule in ("balance_understeer", "balance_oversteer"):
+        # 0.3.1.2: chassis_roll wird je Achse (Vorder-/Hinterachse)
+        # erzeugt und hier genauso zu EINEM Befund gemergt.
+        if f.rule == "chassis_roll":
+            key = (f.rule, "axle")
+        elif f.rule in ("balance_understeer", "balance_oversteer"):
             key = (f.rule, f.data.get("phase", "mid"))
-            if key not in groups:
-                groups[key] = []
-                order.append(key)
-            groups[key].append(f)
+        else:
+            continue
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(f)
     if not order:
         return out
     merged = {}
@@ -452,10 +458,15 @@ def _consolidate_balance(out):
         if len(members) == 1:
             merged[key] = members[0]
             continue
-        members = sorted(
-            members,
-            key=lambda f: _BAND_ORDER.index(f.data.get("band", "mid")))
-        worst = min(members, key=lambda f: _SEV_RANK.get(f.severity, 3))
+        if key[0] == "chassis_roll":
+            members = sorted(
+                members, key=lambda f: _AXLE_ORDER.index(f.data.get("axle", "front")))
+            worst = max(members, key=lambda f: f.data.get("roll_mm", 0.0))
+        else:
+            members = sorted(
+                members,
+                key=lambda f: _BAND_ORDER.index(f.data.get("band", "mid")))
+            worst = min(members, key=lambda f: _SEV_RANK.get(f.severity, 3))
         actions = []
         seen = set()
         for m in members:
@@ -465,7 +476,11 @@ def _consolidate_balance(out):
                     seen.add(k)
                     actions.append(a)
         data = dict(worst.data)
-        data["bands"] = [dict(m.data) for m in members]
+        if key[0] == "chassis_roll":
+            data["axles"] = [m.data.get("axle") for m in members]
+            data["axle_data"] = [dict(m.data) for m in members]
+        else:
+            data["bands"] = [dict(m.data) for m in members]
         merged[key] = Finding(
             key[0], worst.category, worst.severity,
             {"de": " ".join(m.text["de"] for m in members),
@@ -474,14 +489,17 @@ def _consolidate_balance(out):
     result = []
     used = set()
     for f in out:
-        if f.rule in ("balance_understeer", "balance_oversteer"):
+        if f.rule == "chassis_roll":
+            key = (f.rule, "axle")
+        elif f.rule in ("balance_understeer", "balance_oversteer"):
             key = (f.rule, f.data.get("phase", "mid"))
-            if key in used:
-                continue
-            used.add(key)
-            result.append(merged[key])
         else:
             result.append(f)
+            continue
+        if key in used:
+            continue
+        used.add(key)
+        result.append(merged[key])
     return result
 
 
@@ -611,3 +629,107 @@ def _roll_findings(session, ctx):
                   "en": "Couples with the balance advice: with heavy roll the ARB on this axle is recommended stiffer."}],
                 data={"axle": a, "roll_mm": round(roll, 1), "baseline_mm": round(base, 1)}))
     return out
+
+
+def bottoming_findings(session, ctx):
+    """0.3.1.2 Weber: Federanschlag (Bottoming) je Achse aus susp_travel.
+
+    Proxy fuer den Anschlag: Der Federweg erreicht sein
+    Session-Maximum und verharrt dort (Plateau innerhalb
+    ctx.bottoming_window_mm). Ein einzelner Spitzenwert waere
+    Rauschen; mehrere Samples am selben Maximum sind der
+    harte Anschlag (Bump-Stop). Gefordert wird zusaetzlich
+    ausreichend Hub ueber der Geraden-Basis (statischer
+    Federweg), damit konstante Werte (Auto steht/Garage)
+    nicht als Anschlag zaehlen. Ohne susp_travel-Kanaele
+    bleibt die Liste leer.
+    """
+    from .rules import Finding
+
+    axles = (("front", "fl", "fr", "Vorderachse", "front axle"),
+             ("rear", "rl", "rr", "Hinterachse", "rear axle"))
+    need = ("speed", "g_lat") + tuple(
+        f"susp_travel_{c}" for _, l, r, _, _ in axles for c in (l, r))
+    if not all(session.has(k) for k in need):
+        return []
+    speed = session.col("speed")
+    glat = session.col("g_lat")
+    n = len(speed)
+
+    def _median(vals):
+        v = sorted(vals)
+        return v[len(v) // 2] if v else None
+
+    static = []
+    hits = {}
+    peaks = {}
+    for i in range(n):
+        s, g = _num(speed[i]), _num(glat[i])
+        if s is None or s < ctx.min_speed or g is None:
+            continue
+        if abs(g) < ctx.balance_corner_g:
+            for c in ("fl", "fr", "rl", "rr"):
+                col = session.col(f"susp_travel_{c}")
+                v = _num(col[i]) if i < len(col) else None
+                if v is not None:
+                    static.append(v)
+    static_med = _median(static) if static else None
+    if static_med is None:
+        return []
+    for a, l, r, _, _ in axles:
+        for c in (l, r):
+            col = session.col(f"susp_travel_{c}")
+            mx = None
+            for i in range(min(n, len(col))):
+                s, v = _num(speed[i]), _num(col[i])
+                if s is None or s < ctx.min_speed or v is None:
+                    continue
+                if mx is None or v > mx:
+                    mx = v
+            if mx is None or mx < static_med + ctx.bottoming_min_travel_mm:
+                continue
+            thr = mx - ctx.bottoming_window_mm
+            cnt = 0
+            for i in range(min(n, len(col))):
+                s, v = _num(speed[i]), _num(col[i])
+                if s is None or s < ctx.min_speed or v is None:
+                    continue
+                if v >= thr:
+                    cnt += 1
+            if cnt >= ctx.bottoming_min_samples:
+                hits[c] = cnt
+                peaks[c] = mx
+    out_axles = []
+    for a, l, r, lbl_de, lbl_en in axles:
+        axle_hits = {c: hits[c] for c in (l, r) if c in hits}
+        if not axle_hits:
+            continue
+        worst_c = max(axle_hits, key=lambda c: axle_hits[c])
+        out_axles.append((a, lbl_de, lbl_en, worst_c,
+                          peaks[worst_c], axle_hits[worst_c]))
+    if not out_axles:
+        return []
+    parts_de = []
+    parts_en = []
+    for a, lbl_de, lbl_en, worst_c, peak, cnt in out_axles:
+        parts_de.append(f"{lbl_de}: Anschlag erreicht (Peak {peak:.1f} mm, "
+                        f"{cnt} Samples am Maximum, Rad {worst_c.upper()})")
+        parts_en.append(f"{lbl_en}: bottoming (peak {peak:.1f} mm, "
+                        f"{cnt} samples at maximum, wheel {worst_c.upper()})")
+    axles_hit = [a for a, _, _, _, _, _ in out_axles]
+    return [Finding(
+        "susp_bottoming", "suspension", "medium",
+        {"de": "Federweg erreicht den Anschlag (Bottoming) - " + "; ".join(parts_de)
+                + ". Lastspitzen ueber Wellen/Bremszonen druecken das Rad auf den Bump-Stop, "
+                  "der Reifen verliert in dem Moment Grip.",
+         "en": "Suspension travel hits the bump stop (bottoming) - " + "; ".join(parts_en)
+                + ". Load spikes over bumps/braking push the wheel onto the bump stop; "
+                  "the tyre loses grip in that moment."},
+        [{"de": "Weber: Federn der betroffenen Achse eine Stufe haerter "
+                "oder Bodenfreiheit erhoehen - Anschlag vermeiden.",
+          "en": "Weber: one step stiffer springs on the affected axle "
+                "or raise ride height - avoid the bump stop."}],
+        data={"axles": axles_hit,
+              "static_mm": round(static_med, 1),
+              "details": {c: {"peak_mm": round(peaks[c], 1), "samples": hits[c]}
+                          for c in hits}})]

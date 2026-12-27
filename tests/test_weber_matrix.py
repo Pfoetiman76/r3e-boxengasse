@@ -358,3 +358,75 @@ def test_consolidate_passes_through_other_rules():
                    [], data={"axle": "rear", "roll_mm": 17.0})
     out = _consolidate_balance([roll])
     assert out == [roll]
+
+
+# ----------------------------- Fahrwerk-Konsolidierung + Bottoming (0.3.1.2)
+
+def test_consolidate_merges_roll_axles():
+    from r3e_core.balance import _consolidate_balance
+    front = Finding("chassis_roll", "suspension", "medium",
+                    {"de": "Vorderachse rollt in Kurven stark (15.5 mm).", "en": ""},
+                    [{"de": "Stabi vorne härter."}],
+                    data={"axle": "front", "roll_mm": 15.5})
+    rear = Finding("chassis_roll", "suspension", "medium",
+                   {"de": "Hinterachse rollt in Kurven stark (17.0 mm).", "en": ""},
+                   [{"de": "Stabi hinten härter."}],
+                   data={"axle": "rear", "roll_mm": 17.0})
+    out = _consolidate_balance([front, rear])
+    assert len(out) == 1
+    m = out[0]
+    assert m.data["axles"] == ["front", "rear"]
+    assert m.data["axle"] == "rear" and m.data["roll_mm"] == 17.0  # schlimmste Achse
+    assert "Vorderachse" in m.text["de"] and "Hinterachse" in m.text["de"]
+    assert len(m.actions) == 2
+    assert [d["axle"] for d in m.data["axle_data"]] == ["front", "rear"]
+
+
+def test_advice_uses_merged_roll_axles():
+    roll = Finding("chassis_roll", "suspension", "medium", {"de": "", "en": ""}, [],
+                   data={"axle": "rear", "roll_mm": 17.0, "axles": ["front", "rear"]})
+    us = Finding("balance_understeer", "handling", "medium", {"de": "", "en": ""}, [],
+                 data={"band": "slow", "phase": "mid"})
+    out = build_advice([us, roll], chassis={}, tires={})
+    # Front im Roll-Set -> Stabi vorne HAERTER statt weicher
+    assert any(a["rule"] == "balance_understeer" and a["field"] == "arb_front"
+               and "härter" in a["text"]["de"] for a in out), out
+
+
+def _bottoming_session(plateau_mm=None, plateau_n=10):
+    cols = {"speed": [], "g_lat": [],
+            "susp_travel_fl": [], "susp_travel_fr": [],
+            "susp_travel_rl": [], "susp_travel_rr": []}
+    for _ in range(200):  # Gerade: statischer Federweg 60 mm
+        cols["speed"].append(100.0); cols["g_lat"].append(0.0)
+        for c in ("fl", "fr", "rl", "rr"):
+            cols[f"susp_travel_{c}"].append(60.0)
+    for _ in range(plateau_n):  # Lastspitze: nur FL erreicht den Anschlag
+        cols["speed"].append(100.0); cols["g_lat"].append(0.0)
+        cols["susp_travel_fl"].append(plateau_mm if plateau_mm else 68.0)
+        for c in ("fr", "rl", "rr"):
+            cols[f"susp_travel_{c}"].append(68.0)
+    return _Session(cols)
+
+
+def test_bottoming_finding_fires():
+    from r3e_core.balance import bottoming_findings
+    s = _bottoming_session(plateau_mm=85.0)
+    out = bottoming_findings(s, Ctx())
+    assert len(out) == 1 and out[0].rule == "susp_bottoming", out
+    assert out[0].data["axles"] == ["front"]
+    assert out[0].data["details"]["fl"]["samples"] >= 8
+    assert "Vorderachse" in out[0].text["de"]
+
+
+def test_no_bottoming_without_plateau():
+    from r3e_core.balance import bottoming_findings
+    s = _bottoming_session(plateau_mm=None)
+    assert bottoming_findings(s, Ctx()) == []
+
+
+def test_no_bottoming_near_static():
+    # Plateau knapp ueber dem statischen Federweg ist KEIN Anschlag
+    from r3e_core.balance import bottoming_findings
+    s = _bottoming_session(plateau_mm=62.0)
+    assert bottoming_findings(s, Ctx()) == []

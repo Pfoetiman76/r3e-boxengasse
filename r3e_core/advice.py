@@ -228,9 +228,15 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
     roll_axles = set()
     for f in findings:
         if getattr(f, "rule", "") == "chassis_roll" and getattr(f, "data", None):
-            axle = f.data.get("axle")
-            if axle:
-                roll_axles.add(axle)
+            # 0.3.1.2: konsolidierter Roll-Befund traegt alle Achsen in
+            # data["axles"]; Einzeltreffer weiter ueber data["axle"].
+            axles = f.data.get("axles")
+            if axles:
+                roll_axles.update(a for a in axles if a)
+            else:
+                axle = f.data.get("axle")
+                if axle:
+                    roll_axles.add(axle)
     for f in findings:
         data = getattr(f, "data", None) or {}
         rule, sev = f.rule, f.severity

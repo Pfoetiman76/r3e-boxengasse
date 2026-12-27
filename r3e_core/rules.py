@@ -165,6 +165,10 @@ class Ctx:
     balance_exit_min_samples: int = 3    # Samples Gierrate-Ueberschuss je Kurve
     balance_roll_mm: float = 12.0        # Roll-Ueberhang aussen-innen (mm) ueber Geraden-Basis
     balance_roll_min_samples: int = 40   # Mindestsamples je Achse fuer Roll-Befund
+    # 0.3.1.2: Bottoming-Erkennung (Federanschlag) aus susp_travel
+    bottoming_window_mm: float = 1.0     # Plateau-Toleranz um das Session-Maximum
+    bottoming_min_samples: int = 8       # Samples am Maximum, damit es Anschlag ist (kein Rauschen)
+    bottoming_min_travel_mm: float = 10.0  # Hub ueber statischem Federweg, damit Anschlag gilt
     # 1.7.1: gelernte Reifenfenster je Achse aus der Profil-Datenbank
     # (profile.py): {"front": (lo, hi), "rear": (lo, hi), "sessions": N}.
     # Setzt die GUI vor analyze(); ueberschreibt hier das Festfenster.
@@ -714,5 +718,9 @@ def analyze(session, ctx=None):
         if bal_us_fast and rule is rule_aero:
             continue
         findings.extend(rule(session, ctx))
+    # 0.3.1.2 Weber: Bottoming (Federanschlag) je Achse - haengt nicht
+    # an der Kurvenanalyse und laeuft auch ohne erkannte Kurven.
+    from .balance import bottoming_findings
+    findings.extend(bottoming_findings(session, ctx))
     findings.sort(key=lambda f: SEVERITY_ORDER.get(f.severity, 3))
     return findings
