@@ -19,11 +19,11 @@ HDR = [
 
 
 def _csv_text():
-    """2 Runden à 40 Samples (1 s Abstand, 80 m/Sample = 3200 m pro Runde)."""
+    """Runde 1: 40 Samples, Runde 2: 38 Samples (1 s Abstand, 80 m/Sample)."""
     lines = [",".join(HDR)]
     base = datetime(2026, 12, 26, 19, 0, 0)
-    for lap in (1, 2):
-        for i in range(40):
+    for lap, n in ((1, 40), (2, 38)):
+        for i in range(n):
             ts = (base + timedelta(seconds=(lap - 1) * 40 + i)).isoformat()
             lines.append(
                 f"{ts},306,Testtrack,Testcar,{lap},{i * 80.0:.3f},{i:.3f},"
@@ -47,9 +47,9 @@ def test_read_csv_maps_channels(tmp_path):
                  "lap_distance", "lap_no", "g_lat", "tyre_temp_fl"):
         assert name in columns, name
     assert "susp_travel_fl" not in columns  # fehlt im synthetischen Header
-    assert len(rows) == 80
+    assert len(rows) == 78
     assert abs(rows[0][columns.index("time")]) < 1e-9  # relativ ab t0
-    assert abs(rows[-1][columns.index("time")] - 79.0) < 1e-6
+    assert abs(rows[-1][columns.index("time")] - 77.0) < 1e-6
    
 
 def test_viewer_loads_csv(tmp_path):
@@ -59,17 +59,17 @@ def test_viewer_loads_csv(tmp_path):
     assert len(laps) == 2
     fastest = min(laps, key=lambda l: l.lap_time)
     assert fastest.lap_no == 2
-    assert abs(fastest.lap_time - 40.0) < 1.0
-    assert len(fastest.samples) == 40
+    assert fastest.lap_time < 40.0
+    assert len(fastest.samples) == 38
     assert abs(fastest.samples[0].pos_x - 10.0) < 1e-6
-    assert abs(fastest.samples[-1].pos_x - 49.0) < 1e-6
+    assert abs(fastest.samples[-1].pos_x - 47.0) < 1e-6
     
 
 def test_session_from_csv(tmp_path):
     sess = session_from_log(_write_csv(tmp_path))
     assert abs(sess.g_lat[10] - 0.5) < 1e-9
     assert abs(sess.tyre_temp_fl[10] - 80.0) < 1e-9
-    assert sess.n == 80
+    assert sess.n == 78
     
 
 def test_coachlog_roundtrip_still_works(tmp_path):
