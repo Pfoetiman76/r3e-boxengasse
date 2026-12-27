@@ -60,9 +60,10 @@ def test_viewer_loads_csv(tmp_path):
     fastest = min(laps, key=lambda l: l.lap_time)
     assert fastest.lap_no == 2
     assert fastest.lap_time < 40.0
-    assert len(fastest.samples) == 38
-    assert abs(fastest.samples[0].pos_x - 10.0) < 1e-6
-    assert abs(fastest.samples[-1].pos_x - 47.0) < 1e-6
+    assert fastest.end - fastest.start == 38
+    assert abs(vd.x[fastest.start] - 10.0) < 1e-6
+    assert abs(vd.x[fastest.end - 1] - 47.0) < 1e-6
+    assert vd.fastest is fastest
     
 
 def test_session_from_csv(tmp_path):
