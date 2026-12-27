@@ -325,3 +325,36 @@ if __name__ == "__main__":
         fn()
         print(f"{name} OK")
     print("ALL_TESTS_DONE")
+
+
+# ------------------------------------------- Band-Konsolidierung (0.3.1.2)
+
+def test_consolidate_merges_bands_per_phase():
+    from r3e_core.balance import _consolidate_balance
+    labels = {"slow": "Langsamkurven", "mid": "Mittelkurven", "fast": "Schnellkurven"}
+
+    def f(band, sev, n, phase="mid"):
+        return Finding("balance_understeer", "handling", sev,
+                       {"de": f"{labels[band]}: Front schiebt ({n} Kurven).", "en": ""},
+                       [{"de": "Stabi vorne eine Stufe weicher."}],
+                       data={"band": band, "phase": phase, "corners": n})
+
+    out = _consolidate_balance(
+        [f("slow", "medium", 12), f("fast", "high", 8), f("mid", "medium", 5, phase="exit")])
+    mids = [x for x in out if x.data.get("phase") == "mid"]
+    assert len(mids) == 1, [(x.rule, x.data) for x in out]
+    m = mids[0]
+    assert m.severity == "high" and m.data["band"] == "fast"
+    assert len(m.data["bands"]) == 2
+    assert "Langsamkurven" in m.text["de"] and "Schnellkurven" in m.text["de"]
+    assert len(m.actions) == 1  # Advice-Dedupe
+    exits = [x for x in out if x.data.get("phase") == "exit"]
+    assert len(exits) == 1 and exits[0].data["band"] == "mid"  # Einzeltreffer unveraendert
+
+
+def test_consolidate_passes_through_other_rules():
+    from r3e_core.balance import _consolidate_balance
+    roll = Finding("chassis_roll", "suspension", "medium", {"de": "rollt", "en": ""},
+                   [], data={"axle": "rear", "roll_mm": 17.0})
+    out = _consolidate_balance([roll])
+    assert out == [roll]

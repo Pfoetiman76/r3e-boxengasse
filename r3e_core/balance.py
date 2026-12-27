@@ -402,12 +402,87 @@ def analyze_balance(session, ctx):
                 data={"band": b, "phase": "exit", "corners": len(cs),
                       "os_corners": len(exits), "worst_corner_km": worst.apex_dist}))
 
+    # 0.3.1.2: Banded Balance-Befunde je Regel/Phase zu EINEM Befund
+    # mit Band-Aufschluesselung mergen (Marcels Wunsch: alles zu
+    # balance_understeer zusammen, unterschieden nach Kurventempo).
+    out = _consolidate_balance(out)
+
     # Reifen: Rest-Grip-Spreizung (R3E: 1.0 = frisch) auf den letzten Runden
     out.extend(_grip_findings(session, ctx))
     # 0.3.x Weber: Roll-Erkennung (Federweg-Spreizung aussen/innen
     # gegen die Geraden-Basis) — koppelt in der Advice mit der Balance.
     out.extend(_roll_findings(session, ctx))
     return out
+
+
+_BAND_ORDER = ("slow", "mid", "fast")
+_SEV_RANK = {"high": 0, "medium": 1, "low": 2}
+
+
+def _consolidate_balance(out):
+    """Balance-Befunde je Regel und Phase zu EINEM Befund zusammenfassen.
+
+    Die kurvenweise Analyse feuert je Band (slow/mid/fast) einen eigenen
+    Befund mit eigenem Text - im Bericht stand damit "Untersteuern"
+    mehrfach untereinander. Hier werden die Befunde je Regel und Phase
+    (Mitte/Einlenken/Ausgang) zusammengefasst: ein Befund, im Text nach
+    Langsam-/Mittel-/Schnellkurven aufgeschluesselt. data["bands"] haelt
+    die Einzel-Befunde; data selbst uebernimmt die Felder des schlimmsten
+    Bandes, damit die Advice-Hebelwahl (band/phase) weiter arbeitet.
+    Einzeltreffer bleiben unveraendert (Abwaertskompatibilitaet, Tests).
+    """
+    from .rules import Finding
+
+    if not out:
+        return out
+    groups = {}
+    order = []
+    for f in out:
+        if f.rule in ("balance_understeer", "balance_oversteer"):
+            key = (f.rule, f.data.get("phase", "mid"))
+            if key not in groups:
+                groups[key] = []
+                order.append(key)
+            groups[key].append(f)
+    if not order:
+        return out
+    merged = {}
+    for key in order:
+        members = groups[key]
+        if len(members) == 1:
+            merged[key] = members[0]
+            continue
+        members = sorted(
+            members,
+            key=lambda f: _BAND_ORDER.index(f.data.get("band", "mid")))
+        worst = min(members, key=lambda f: _SEV_RANK.get(f.severity, 3))
+        actions = []
+        seen = set()
+        for m in members:
+            for a in m.actions:
+                k = a.get("de", "")
+                if k not in seen:
+                    seen.add(k)
+                    actions.append(a)
+        data = dict(worst.data)
+        data["bands"] = [dict(m.data) for m in members]
+        merged[key] = Finding(
+            key[0], worst.category, worst.severity,
+            {"de": " ".join(m.text["de"] for m in members),
+             "en": " ".join(m.text["en"] for m in members)},
+            actions, data=data)
+    result = []
+    used = set()
+    for f in out:
+        if f.rule in ("balance_understeer", "balance_oversteer"):
+            key = (f.rule, f.data.get("phase", "mid"))
+            if key in used:
+                continue
+            used.add(key)
+            result.append(merged[key])
+        else:
+            result.append(f)
+    return result
 
 
 def _grip_findings(session, ctx):
