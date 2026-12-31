@@ -29,6 +29,7 @@ WHEEL_LABELS = {"fl": "FL", "fr": "FR", "rl": "RL", "rr": "RR"}
 MAX_POINTS = 3000     # g-g-Punktwolke: Obergrenze (Decimation per Stride)
 BUCKETS = 200         # Stint-Verlauf: Zeitauflösung der Kurve
 MIN_SPEED = 5.0       # km/h: Standstill- und Rollsamples ausblenden
+CORNER_LAT_G = 0.3     # |g_lat| ab hier zaehlt ein Sample als "Kurve"
 
 
 def _num(v):
@@ -84,6 +85,12 @@ def gg_stats(points):
     ref_radius_g  : robuster Referenzradius (99. Perzentil, s. u.)
     near_limit_pct: Anteil der Punkte mit Radius >= 90 % des REFERENZ-
                     Radius (hoch = viel Fahrt am Limit, nicht nur ein Peak)
+    corner_pct          : Anteil der Punkte mit |g_lat| >= CORNER_LAT_G
+    near_limit_corner_pct: wie near_limit_pct, aber nur ueber die Kurven-
+                    Samples — lange Geraden (Vollgas/Rollen) druecken die
+                    Kennzahl nicht mehr kuenstlich herunter (0.3.3.2:
+                    Hockenheim/Nordschleife loesten den Uebergrip-Hinweis
+                    sonst trotz ordentlicher Kurvenfahrt aus)
 
     0.3.3.1: Der Referenzwert ist das 99. Perzentil aller Radien statt
     des absoluten Maximums. Auf gebankten Passagen (Nordschleife:
@@ -124,6 +131,8 @@ def gg_stats(points):
             ref = max_r
     thresh = 0.9 * ref
     near = sum(1 for r in radii if r >= thresh)
+    corner_idx = [i for i, (la, lo) in enumerate(points) if abs(la) >= CORNER_LAT_G]
+    near_corner = sum(1 for i in corner_idx if radii[i] >= thresh)
     return {
         "max_lat_g": round(max_lat, 3),
         "max_brake_g": round(max_brake, 3),
@@ -131,6 +140,9 @@ def gg_stats(points):
         "max_radius_g": round(max_r, 3),
         "ref_radius_g": round(ref, 3),
         "near_limit_pct": round(100.0 * near / len(radii), 1),
+        "corner_pct": round(100.0 * len(corner_idx) / len(radii), 1),
+        "near_limit_corner_pct": (round(100.0 * near_corner / len(corner_idx), 1)
+                                  if corner_idx else 0.0),
     }
 
 
@@ -170,7 +182,7 @@ def gg_summary_de(stats):
     return (f"Max. Querg {stats['max_lat_g']:.2f} g · "
             f"max. Bremsen {stats['max_brake_g']:.2f} g · "
             f"max. Anfahren {stats['max_accel_g']:.2f} g · "
-            f"{stats['near_limit_pct']:.0f} % der Zeit >= 90 % des Grip-Radius")
+            f"{stats['near_limit_corner_pct']:.0f} % der Kurvenzeit >= 90 % des Grip-Radius")
 
 
 def wheel_temp_summary_de(data):

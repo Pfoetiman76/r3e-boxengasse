@@ -790,7 +790,10 @@ def rule_gg_usage(session, ctx):
       (später/härter bremsen), KEIN Setup-Fehler — bewusst ohne
       Setup-Vorschlag, damit der Coach nicht am Auto "repariert",
       was der Fahrer noch nicht abruft.
-    * Kaum Zeit am Grip-Limit -> Hinweis (Übergrip da, mehr trauen).
+    * Kaum KURVEN-Zeit am Grip-Limit -> Hinweis (Übergrip da, mehr
+      trauen). 0.3.3.2: Geraden zaehlen nicht mehr — der Anteil wird
+      nur ueber Samples mit |g_lat| >= 0.3 g gebildet, lange Geraden
+      drueckten ihn sonst kuenstlich unter die Schwelle.
     """
     out = []
     stats = gg_stats(gg_points(session))
@@ -806,16 +809,20 @@ def rule_gg_usage(session, ctx):
                    f"({ml:.2f} g) — brake later and harder (driver finding, not a setup issue)."},
             [],
             data={"max_brake_g": mb, "max_lat_g": ml}))
-    if stats["near_limit_pct"] < 5.0 and stats["max_radius_g"] >= 0.8:
+    nc = stats.get("near_limit_corner_pct")
+    ref = stats.get("ref_radius_g", stats["max_radius_g"])
+    if (nc is not None and nc < 5.0
+            and stats.get("corner_pct", 0.0) >= 5.0 and ref >= 0.8):
         out.append(Finding(
             "gg_limit_usage", "driver", "low",
-            {"de": f"Nur {stats['near_limit_pct']:.0f} % der Zeit über 90 % des Grip-Radius — "
+            {"de": f"Nur {nc:.0f} % der Kurvenzeit über 90 % des Grip-Radius — "
                    f"Übergrip vorhanden, mehr ausnutzen (Hinweis).",
-             "en": f"Only {stats['near_limit_pct']:.0f} % of time above 90 % of the grip radius — "
+             "en": f"Only {nc:.0f} % of corner time above 90 % of the grip radius — "
                    f"grip in reserve, use it (informational)."},
             [],
-            data={"near_limit_pct": stats["near_limit_pct"],
-                  "max_radius_g": stats["max_radius_g"]}))
+            data={"near_limit_corner_pct": nc,
+                  "corner_pct": stats.get("corner_pct"),
+                  "ref_radius_g": ref}))
     return out
 
 
