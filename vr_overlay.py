@@ -38,7 +38,8 @@ wird als EIGENE Tafel in der VR eingereicht - mit eigener Position auf dem
 virtuellen Bildschirm, eigenem Abstand (vr_depth) und eigener Kippung
 (vr_tilt). Overlays koennen komplett von der Anzeige getrennt werden:
 "nur Monitor" (vr_hidden), "nur VR" (vr_vronly - Fenster am Monitor
-unsichtbar, wird aber weiter gespiegelt).
+unsichtbar, wird aber weiter gespiegelt) und "Monitor + VR" (vr_both).
+Ohne ausdruecklichen Eintrag gilt "nur Monitor".
 
 Dieses Modul ist absichtlich frei von PySide6 (Protokoll, Geometrie und
 Shared Memory sind pur und per Selftest pruefbar).
@@ -93,16 +94,11 @@ DEFAULTS = {
     "vr_backdrop": 0,         # dunkler Hintergrund hinter jedem Overlay
                               # in Prozent (0 = aus); hebt die Schrift in
                               # der VR vom Rennbild ab (0.4.0.3)
+    # Neue/nicht konfigurierte Overlays werden standardmaessig nicht in VR
+    # gespiegelt. Die drei Listen speichern ausdrueckliche Ausnahmen.
     "vr_hidden": [],          # Overlay-Klassen "nur Monitor" (nicht spiegeln)
-    "vr_vronly": [            # 0.3.1.1: PitBoss-Layout
-        "BlindSpotOverlayWindow",
-        "CoachStrategyWindow",
-        "CornerNameOverlayWindow",
-        "DamageOverlayWindow",
-        "GapLineOverlayWindow",
-        "OverlayWindow",
-        "PitOverlayWindow"],  # Overlay-Klassen "nur VR" (am Monitor
-                              # unsichtbar, werden aber gespiegelt)
+    "vr_vronly": [],          # Overlay-Klassen "nur VR" (am Monitor unsichtbar)
+    "vr_both": [],            # Overlay-Klassen "Monitor + VR"
     "vr_debug": False,        # 0.4.0.4: Diagnose - Magenta-Rahmen auf der
                               # Diagnose-Tafel + Spiegel-Fakten im Live-Log
     "vr_zoom": 1.0,           # 0.4.0.9: VR-Lesbarkeit - Overlays auf der
@@ -252,14 +248,22 @@ def depth_from_config(cfg: dict, cls: str):
 
 
 def mode_of(cfg: dict, cls: str):
-    """Anzeige-Modus eines Overlays: 'both' | 'monitor' | 'vr'."""
+    """Anzeige-Modus eines Overlays: 'both' | 'monitor' | 'vr'.
+
+    Der Fallback ist "monitor": Neue Overlays werden nicht automatisch
+    in die VR gespiegelt. "both" muss seit der Umstellung ausdrücklich
+    in vr_both stehen, damit es vom neuen Standard unterscheidbar ist.
+    """
     hidden = set(x for x in (cfg.get("vr_hidden", []) or []) if isinstance(x, str))
     vronly = set(x for x in (cfg.get("vr_vronly", []) or []) if isinstance(x, str))
+    both = set(x for x in (cfg.get("vr_both", []) or []) if isinstance(x, str))
     if cls in hidden:
         return "monitor"
     if cls in vronly:
         return "vr"
-    return "both"
+    if cls in both:
+        return "both"
+    return "monitor"
 
 
 def hidden_classes(cfg: dict):
@@ -270,6 +274,11 @@ def hidden_classes(cfg: dict):
 def vronly_classes(cfg: dict):
     """Namen der Overlay-Klassen, die NUR in der VR sichtbar sind."""
     return set(x for x in (cfg.get("vr_vronly", []) or []) if isinstance(x, str))
+
+
+def both_classes(cfg: dict):
+    """Namen der Overlay-Klassen, die auf Monitor UND in VR sichtbar sind."""
+    return set(x for x in (cfg.get("vr_both", []) or []) if isinstance(x, str))
 
 # ---------------------------------------------------------------------------
 # VRMirror: Shared Memory + Lebenszyklus
@@ -487,9 +496,10 @@ if __name__ == "__main__":
     check("Depth-Bereich geklemmt",
           depth_from_config(dict(DEFAULTS, vr_depth={"X": 9.0}), "X") == 2.0)
 
-    check("Modus: Standard beide", mode_of(DEFAULTS, "X") == "both")
+    check("Modus: Standard Monitor", mode_of(DEFAULTS, "X") == "monitor")
     check("Modus: nur Monitor", mode_of(dict(DEFAULTS, vr_hidden=["X"]), "X") == "monitor")
     check("Modus: nur VR", mode_of(dict(DEFAULTS, vr_vronly=["X"]), "X") == "vr")
+    check("Modus: beide", mode_of(dict(DEFAULTS, vr_both=["X"]), "X") == "both")
 
     slots = [{"w": 4, "h": 4, "pixels": bytes(4 * 4 * 4),
               "quadW": 0.4, "quadH": 0.3, "posX": 0.1, "posY": 0.0,
