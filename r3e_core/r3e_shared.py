@@ -431,6 +431,11 @@ class TelemetryFrame:
         self.track = _text(shared.track_name)
         self.layout = _text(shared.layout_name) or self.track
         self.vehicle = _text(shared.vehicle_info.name)
+        # 0.3.2.0: R3E-Class-ID (Klartext-Aufloesung via assets/r3e_names.json)
+        try:
+            self.vehicle_class_id = int(shared.vehicle_info.class_id)
+        except Exception:
+            self.vehicle_class_id = 0
         # 1.0.0 (Schritt A): Koordinatensystem wie in r3e.h — X/Z bilden
         # die horizontale Ebene (Streckenkarte), Y ist die Hoehe
         # (am 17.12.2026 am Norisring gegen echte Daten verifiziert).
