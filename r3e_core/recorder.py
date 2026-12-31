@@ -209,6 +209,8 @@ class Recorder:
                 "track": frame.track or "",
                 "layout": frame.layout or "",
                 "vehicle": frame.vehicle or "",
+                # 0.3.2.0: Klassen-ID fuer Klassen-Matching/Anzeige (Meta)
+                "vehicle_class_id": str(getattr(frame, "vehicle_class_id", 0) or 0),
                 "session_type": str(frame.session_type),
                 "hz": f"{self.hz:g}",
             }

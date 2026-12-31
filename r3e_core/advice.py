@@ -205,7 +205,7 @@ def _pressure_window_advice(rule, severity, state, tires, axle=None, data=None):
     return out
 
 
-def build_advice(findings, chassis=None, tires=None, vehicle=None):
+def build_advice(findings, chassis=None, tires=None, vehicle=None, vehicle_class=""):
     """Priorisierte concrete Änderungsvorschläge aus Finding-Objekten.
 
     chassis/tires: gespeicherte Werte aus setups.json (optional). Ohne
@@ -503,7 +503,8 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None):
     # dieses Auto auch einstellbar sind (3 Stufen: Auto -> Klasse ->
     # universeller Fallback). Ohne Fahrzeugangabe (alte Logs) keine
     # Einschraenkung.
-    allowed = adjustable_fields(vehicle) if vehicle else None
+    # 0.3.2.0: Klasse (Klartext) zuerst, Name als Legacy-Fallback
+    allowed = adjustable_fields(vehicle, vehicle_class) if (vehicle or vehicle_class) else None
     if allowed is not None:
         out = [a for a in out
                if not a.get("field") or a["field"] in allowed]

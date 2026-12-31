@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 from r3e_core.r3e_shared import R3EMemory
 from r3e_core.strategy import LiveStrategy, handoff_dict
 from r3e_core.logdata import read_log, session_from_log
-from r3e_core.rules import Ctx, analyze
+from r3e_core.rules import Ctx, analyze, vehicle_class_name
 from r3e_core.advice import build_advice
 from r3e_core import profile
 from r3e_core.viewer import load_viewer
@@ -312,16 +312,24 @@ class AnalyseTab(QWidget):
             session = session_from_log(self.path)
             meta, _, _, _ = read_log(self.path)
             vehicle = (meta.get("vehicle") or "").strip() or None
+            # 0.3.2.0: Klasse aus dem Meta (neue Logs), sonst aus der
+            # R3E-Class-ID aufloesen (assets/r3e_names.json); alter Log: "".
+            vehicle_class = (meta.get("vehicle_class") or "").strip()
+            if not vehicle_class:
+                try:
+                    vehicle_class = vehicle_class_name(meta.get("vehicle_class_id")) or ""
+                except Exception:
+                    vehicle_class = ""
             try:
                 profile.learn(session, vehicle)
                 windows = profile.windows(vehicle)
             except Exception:
                 windows = None
-            ctx = Ctx(vehicle=vehicle or "")
+            ctx = Ctx(vehicle=vehicle or "", vehicle_class=vehicle_class)
             if windows:
                 ctx.tyre_windows = windows
             findings = analyze(session, ctx)
-            advice = build_advice(findings, vehicle=vehicle)
+            advice = build_advice(findings, vehicle=vehicle, vehicle_class=vehicle_class)
             from r3e_core.report import render_text
             self.out.setPlainText(render_text(findings, session, lang="de", advice=advice))
         except Exception as exc:

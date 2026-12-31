@@ -64,7 +64,17 @@ CAR_ADJUSTABLE = {
 
 # Klassen-Eintraege: None = alles einstellbar (keine Einschraenkung).
 CLASS_ADJUSTABLE = [
-    ("super touring", None), ("stcc", None),
+    # 0.3.2.0: Super Touring (STW, z. B. Katsura ST2000, Class-ID 1710) hat
+    # laut Setup-Screenshots KEINEN Elektronik-Reiter (kein TC/ABS), aber
+    # einen Heckfluegel — Basis-Felder + Heckfluegel statt pauschal None.
+    ("super touring", {
+        "arb_front", "arb_rear", "brake_bias",
+        "camber_front", "camber_rear",
+        "pressure_front", "pressure_rear",
+        "ride_height_front", "ride_height_rear",
+        "wing_rear",
+    }),
+    ("stcc", None),
     ("gt3", {
         "arb_front", "arb_rear", "camber_front", "camber_rear",
         "pressure_front", "pressure_rear", "brake_bias",
@@ -90,30 +100,87 @@ CLASS_ADJUSTABLE = [
 ]
 
 
-def adjustable_fields(vehicle):
+def adjustable_fields(vehicle, vehicle_class=""):
     """Erlaubte Advice-Felder fuer das Auto.
 
-    Reihenfolge: Auto (exakt) -> Klasse -> universeller Fallback
+    0.3.2.0: Reihenfolge Auto (Name) -> Klasse (Klartext, z. B. "Super
+    Touring", aus Meta vehicle_class bzw. R3E-Class-ID-Map) -> Klasse im
+    Namen enthalten (Legacy, alte Logs) -> universeller Fallback
     (Basis-Fahrwerk: Stabi, Bremsbalance, Bodenfreiheit, Sturz, Reifendruck).
     None = keine Einschraenkung (alles einstellbar).
     """
     v = (vehicle or "").lower()
+    vc = (vehicle_class or "").lower()
     for key, fields in CAR_ADJUSTABLE.items():
         if key in v:
             return fields
+    if vc:
+        for key, fields in CLASS_ADJUSTABLE:
+            if key in vc:
+                return fields
     for key, fields in CLASS_ADJUSTABLE:
         if key in v:
             return fields
     return UNIVERSAL_FIELDS
 
 
-def tyre_window(vehicle):
-    """Zielfenster (°C) fuer den Reifentemperatur-Check, Auto-spezifisch."""
+def tyre_window(vehicle, vehicle_class=""):
+    """Zielfenster (°C) fuer den Reifentemperatur-Check, Auto-/Klassen-spezifisch.
+
+    0.3.2.0: Matcht zuerst den Fahrzeugnamen, dann die Klasse (Klartext),
+    sonst Fenster-Fallback.
+    """
     v = (vehicle or "").lower()
+    vc = (vehicle_class or "").lower()
     for key, win in CAR_WINDOWS:
         if key in v:
             return win
+    if vc:
+        for key, win in CAR_WINDOWS:
+            if key in vc:
+                return win
     return TYRE_IDEAL
+
+
+def _name_map_files():
+    """Kandidaten fuer assets/r3e_names.json (frozen: _MEIPASS/Exe-Ordner, dev: Repo)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    cands = []
+    meipass = getattr(_sys, "_MEIPASS", "")
+    if meipass:
+        cands.append(_Path(meipass) / "assets" / "r3e_names.json")
+    try:
+        cands.append(_Path(_sys.argv[0]).resolve().parent / "assets" / "r3e_names.json")
+    except Exception:
+        pass
+    try:
+        cands.append(_Path(__file__).resolve().parents[1] / "assets" / "r3e_names.json")
+    except Exception:
+        pass
+    return cands
+
+
+def vehicle_class_name(class_id):
+    """Klassen-Klartext fuer eine R3E-Class-ID (assets/r3e_names.json, 0.3.2.0).
+
+    Unbekannt/fehlerhaft: "" (Aufrufer behandelt leere Klasse wie alten Log).
+    """
+    import json as _json
+    if class_id in (None, "", 0):
+        return ""
+    try:
+        cid = int(class_id)
+    except (TypeError, ValueError):
+        return ""
+    for p in _name_map_files():
+        try:
+            with open(p, "r", encoding="utf-8") as fh:
+                classes = (_json.load(fh) or {}).get("classes", {})
+            return str(classes.get(cid, "") or "")
+        except Exception:
+            continue
+    return ""
 
 
 def kpa_for_deviation(dev_c, step=5.0, lo=10.0, hi=40.0):
@@ -176,6 +243,8 @@ class Ctx:
     min_speed: float = 40.0
     # 1.7.0: Fahrzeugname aus dem Coachlog-Meta (leer bei alten Logs)
     vehicle: str = ""
+    # 0.3.2.0: Fahrzeugklasse als Klartext (Meta vehicle_class bzw. ID-Map)
+    vehicle_class: str = ""
     # 0.9.4.0: Aero-Balance — Bänder für Schnell-/Langsamkurven (km/h)
     aero_fast_speed: float = 160.0
     aero_slow_speed: float = 110.0
@@ -236,7 +305,8 @@ def rule_tyre_temps(session, ctx):
     right = (t["fr"] + t["rr"]) / 2
     overall = (front + rear) / 2
     vehicle = (getattr(ctx, "vehicle", "") or "").lower()
-    window = tyre_window(vehicle)
+    vclass = (getattr(ctx, "vehicle_class", "") or "").lower()
+    window = tyre_window(vehicle, vclass)
     fwd = is_fwd(vehicle)
     # 1.7.1: gelernte Achs-Fenster (Profil-Datenbank) schlagen das
     # Festfenster, wenn vorhanden (profile.windows()).
@@ -615,7 +685,8 @@ def rule_wheel_temp_detail(session, ctx):
     if n < 20:
         return out
     vehicle = (getattr(ctx, "vehicle", "") or "").lower()
-    window = tyre_window(vehicle)
+    vclass = (getattr(ctx, "vehicle_class", "") or "").lower()
+    window = tyre_window(vehicle, vclass)
     learned = getattr(ctx, "tyre_windows", None) or {}
     for axle, l, r, lbl_de, lbl_en in (
             ("front", "fl", "fr", "Vorderachse", "front axle"),
