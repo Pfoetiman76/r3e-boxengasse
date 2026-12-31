@@ -33,6 +33,11 @@ def test_dtm_klasse_hat_heckfluegel():
     fields = adjustable_fields("Mercedes 190E Evo II DTM")
     assert BASIS <= set(fields) and "wing_rear" in fields
 
+def test_alpine_a110_ohne_fahrhoehe():
+    fields = adjustable_fields("Alpine A110 Cup")
+    assert "ride_height_front" not in fields and "ride_height_rear" not in fields
+    assert {"tc", "abs", "wing_rear", "brake_bias"} <= set(fields)
+
 def test_gt3_bleibt_vollstaendig():
     fields = adjustable_fields("Mercedes-AMG GT3 2020")
     assert {"tc", "abs", "wing_rear", "brake_bias"} <= set(fields)

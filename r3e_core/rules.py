@@ -50,6 +50,17 @@ CAR_ADJUSTABLE = {
         "arb_front", "arb_rear", "camber_front", "camber_rear",
         "pressure_front", "pressure_rear", "ride_height_rear",
     },
+    # Alpine A110 Cup (Marcels Hauptwagen, Screenshots 31.12.2026):
+    # BODENFREIHEIT wird im Spiel angezeigt (10/11 cm), ist dort aber NICHT
+    # einstellbar (Marcel 31.12.) - Fahrhoehen-Advices raus. Dafuer hat der
+    # A110 Cup einen ELEKTRONIK-Reiter (ABS/TC) und einen Heckfluegel
+    # ("HECKFLUEGEL WINKEL"), Sturz/Stabi/Bremsbalance/Druck wie ueblich.
+    "a110": {
+        "arb_front", "arb_rear", "brake_bias",
+        "camber_front", "camber_rear",
+        "pressure_front", "pressure_rear",
+        "tc", "abs", "wing_rear",
+    },
     # Katsura ST2000 (Setup-Screenshots 31.12.2026): universelle Felder
     # plus Heckfluegel (Standard 17 deg); kein Elektronik-Reiter, kein
     # Frontfluegel ("Frontabtrieb 1" ist eine Anzeige, kein Setup-Feld).
