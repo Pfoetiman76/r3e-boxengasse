@@ -225,10 +225,26 @@ class Recorder:
         dt = 1.0 / max(1.0, self.hz)
         next_t = time.monotonic()
         self._diagnose(f"AUFZEICHNUNG GESTARTET ({self.hz:g} Hz, Zielordner {self.out_dir})")
+        self._loop_err_logged = None  # 0.3.3.4: Frame-Fehler nur einmal pro Meldung loggen
         try:
             while not self._stop_event.is_set():
-                frame = self._read()
-                self._handle(frame)
+                try:
+                    frame = self._read()
+                    self._handle(frame)
+                except Exception as exc:
+                    # 0.3.3.4: Ein Fehler in Frame-Lesung/-Verarbeitung
+                    # (z.B. AttributeError durch fehlenden __slots__-
+                    # Eintrag ab 0.3.2.0) legte die Aufzeichnung still -
+                    # diagnosiert als "SHM GEFUNDEN -> BEENDET" in derselben
+                    # Sekunde, ohne Coachlog. Jetzt: Fehler diagnosieren,
+                    # kurz warten, weiterlaufen. Ein Frame darf nie den
+                    # Recorder killen.
+                    msg = f"RECORDER FEHLER — {type(exc).__name__}: {exc}"
+                    if msg != self._loop_err_logged:
+                        self._loop_err_logged = msg
+                        self._diagnose(msg + " (warte 0,5 s und laufe weiter)")
+                    self.error = str(exc)
+                    self._sleep(0.5)
                 next_t += dt
                 delay = next_t - time.monotonic()
                 if delay > 0:

@@ -1,5 +1,10 @@
 """0.3.2.0: Fahrzeugklasse (Klartext aus der R3E-ID-Map) in der Analyse.
 
+0.3.3.4: Regressionstest — TelemetryFrame.__slots__ musste um
+vehicle_class_id erweitert werden; ohne den Eintrag starb der
+Hintergrund-Recorder seit 0.3.2.0 beim ERSTEN Frame mit einem
+ungesicherten AttributeError (keine .coachlog mehr).
+
 Vorher matchte der Setup-Coach Klassen nur per Fahrzeugnamen-Substring;
 der Katsura ST2000 (Klasse Super Touring) fiel dadurch durch alle
 Klassen-Regeln und erhielt nur den universellen Fallback.
@@ -65,3 +70,11 @@ def test_ctx_hat_klasse():
     assert Ctx().vehicle_class == ""
     ctx = Ctx(vehicle="Katsura ST2000", vehicle_class="Super Touring")
     assert ctx.vehicle_class == "Super Touring"
+
+def test_telemetry_frame_ohne_attributeerror():
+    # 0.3.3.4: __slots__-Regression. Vor dem Fix warf der Konstruktor
+    # bei vehicle_class_id einen AttributeError, der den Recorder-Thread
+    # beim ersten Frame (SHM offen) stilllegte.
+    from r3e_core.r3e_shared import R3EShared, TelemetryFrame
+    frame = TelemetryFrame(R3EShared())
+    assert frame.vehicle_class_id == 0

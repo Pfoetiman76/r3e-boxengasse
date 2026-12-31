@@ -390,6 +390,7 @@ class TelemetryFrame:
                  # 1.0.0 (Integration Telemetrie-Viewer/Pitstop, Schritt A):
                  # zusaetzliche Kanaele fuer Streckenkarte, 3D-Replay und
                  # Boxenstopp-Strategie.
+                 "vehicle_class_id",  # 0.3.3.4: fehlte seit 0.3.2.0 -> AttributeError
                  "pos_x", "pos_y", "pos_z", "pitch", "yaw", "roll",
                  "lap_distance", "lap_no",
                  "fuel_left", "fuel_capacity", "fuel_per_lap",
