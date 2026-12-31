@@ -29,14 +29,36 @@ FWD_HINTS = ["clio", "mx-5", "mx5", "golf", "civic", "cooper", "mini", "124"]
 # FIX beim Clio u. a.: Bremsbalance, Federrate, Daempfer, Heckfluegel,
 # Ganguebersetzungen. GT3: kein Frontfluegel, Gange/Achse/Drehzahl fix;
 # Elektronik (TC/ABS) komplett einstellbar. STCC: alles einstellbar.
+# FIX 0.3.1.4: Der universelle Fallback war zu eng (nur Sturz + Reifendruck).
+# Unbekannte Autos ohne Auto-/Klassen-Eintrag (z. B. Katsura ST2000) verloren
+# dadurch ALLE Stabi-, Brems- und Fahrwerks-Empfehlungen - in den
+# priorisierten Schritten blieb nur der Reifendruck-Hinweis uebrig.
+# Inventar aus Marcels Setup-Screenshots (31.12.2026, 10 Fahrzeuge):
+# Stabi vorn/hinten, Bremsbalance, Bodenfreiheit, Sturz und Reifendruck
+# sind bei JEDER getesteten Klasse einstellbar. Fluegel und TC/ABS bleiben
+# bewusst NICHT universell (MX-5/Clio: kein Fluegel; Carrera Cup/Gruppe 5/
+# DTM 2016: keine Elektronik) und kommen nur per Auto-/Klassen-Eintrag.
 UNIVERSAL_FIELDS = {
-    "camber_front", "camber_rear", "pressure_front", "pressure_rear",
+    "arb_front", "arb_rear", "brake_bias",
+    "camber_front", "camber_rear",
+    "pressure_front", "pressure_rear",
+    "ride_height_front", "ride_height_rear",
 }
 
 CAR_ADJUSTABLE = {
     "clio": {
         "arb_front", "arb_rear", "camber_front", "camber_rear",
         "pressure_front", "pressure_rear", "ride_height_rear",
+    },
+    # Katsura ST2000 (Setup-Screenshots 31.12.2026): universelle Felder
+    # plus Heckfluegel (Standard 17 deg); kein Elektronik-Reiter, kein
+    # Frontfluegel ("Frontabtrieb 1" ist eine Anzeige, kein Setup-Feld).
+    "katsura": {
+        "arb_front", "arb_rear", "brake_bias",
+        "camber_front", "camber_rear",
+        "pressure_front", "pressure_rear",
+        "ride_height_front", "ride_height_rear",
+        "wing_rear",
     },
 }
 
@@ -55,6 +77,16 @@ CLASS_ADJUSTABLE = [
         "ride_height_front", "ride_height_rear", "wing_rear",
         "tc", "abs",
     }),
+    # DTM-Klassen (190E Evo II DTM 92, C 63 DTM 2016, AMG GT3 2020 DTM):
+    # Heckfluegel vorhanden (Standard 0-17 deg); Elektronik uneinheitlich
+    # (DTM 92: nur ABS, DTM 2016: keine) -> nur Basis-Felder + Heckfluegel.
+    ("dtm", {
+        "arb_front", "arb_rear", "brake_bias",
+        "camber_front", "camber_rear",
+        "pressure_front", "pressure_rear",
+        "ride_height_front", "ride_height_rear",
+        "wing_rear",
+    }),
 ]
 
 
@@ -62,7 +94,7 @@ def adjustable_fields(vehicle):
     """Erlaubte Advice-Felder fuer das Auto.
 
     Reihenfolge: Auto (exakt) -> Klasse -> universeller Fallback
-    (Sturz + Reifendruck, bei praktisch jedem R3E-Auto einstellbar).
+    (Basis-Fahrwerk: Stabi, Bremsbalance, Bodenfreiheit, Sturz, Reifendruck).
     None = keine Einschraenkung (alles einstellbar).
     """
     v = (vehicle or "").lower()
