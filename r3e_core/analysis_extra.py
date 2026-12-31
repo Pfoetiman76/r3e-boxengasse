@@ -81,8 +81,19 @@ def gg_stats(points):
     max_brake_g   : groesste Bremsverzoegerung (positiv angegeben)
     max_accel_g   : groesste Laengsbeschleunigung
     max_radius_g  : groesster Radius sqrt(lat^2 + long^2)
-    near_limit_pct: Anteil der Punkte mit Radius >= 90 % des Maximums
-                    (hoch = viel Fahrt am Limit, nicht nur ein Peak)
+    ref_radius_g  : robuster Referenzradius (99. Perzentil, s. u.)
+    near_limit_pct: Anteil der Punkte mit Radius >= 90 % des REFERENZ-
+                    Radius (hoch = viel Fahrt am Limit, nicht nur ein Peak)
+
+    0.3.3.1: Der Referenzwert ist das 99. Perzentil aller Radien statt
+    des absoluten Maximums. Auf gebankten Passagen (Nordschleife:
+    Karussell) misst der Beschleunigungssensor die Schwerkraft mit -
+    ein paar Sekunden Steilkurve pro Runde erzeugen dann Schein-Spitzen
+    von 2.5-3 g, gegen die keine flache Kurve "90 % am Limit" erreichen
+    kann (Folge: near_limit_pct = 0 trotz ordentlicher Fahrt). Das
+    Perzentil ignoriert diesen kleinen Ausreisser-Anteil; auf flachen
+    Strecken (ohne Bank-Artefakte) liegt es praktisch am Maximum und
+    die Kennzahl aendert sich nicht.
     """
     if not points:
         return None
@@ -105,13 +116,20 @@ def gg_stats(points):
             max_r = r
     if max_r <= 0.0:
         return None
-    thresh = 0.9 * max_r
+    ref = max_r
+    if len(radii) >= 100:
+        srt = sorted(radii)
+        ref = srt[int(0.99 * (len(srt) - 1))]
+        if ref <= 0.0:
+            ref = max_r
+    thresh = 0.9 * ref
     near = sum(1 for r in radii if r >= thresh)
     return {
         "max_lat_g": round(max_lat, 3),
         "max_brake_g": round(max_brake, 3),
         "max_accel_g": round(max_accel, 3),
         "max_radius_g": round(max_r, 3),
+        "ref_radius_g": round(ref, 3),
         "near_limit_pct": round(100.0 * near / len(radii), 1),
     }
 
