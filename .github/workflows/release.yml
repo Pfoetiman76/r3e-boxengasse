@@ -18,6 +18,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Version-Konsistenz pruefen (Fail-Loud)
+        # 0.3.3.2: Beim Release-Rennen (Branch-Anlegen + Bump-Push fast gleichzeitig)
+        # gewann einmal der Lauf VOR dem Bump und veroeffentlichte einen als
+        # 0.3.3.2 benannten Installer mit APP_VERSION 0.3.0.0. Der Guard bricht
+        # jeden Build ab, dessen main.py-Version nicht zum Branch/Tag passt.
+        shell: pwsh
+        run: |
+          $m = Select-String -Path main.py -Pattern 'APP_VERSION\s*=\s*"([\d.]+)"'
+          $py = $m.Matches[0].Groups[1].Value
+          Write-Host "main.py APP_VERSION=$py | Branch/Tag: $env:GITHUB_REF_NAME"
+          if ("v$py" -ne "$env:GITHUB_REF_NAME") {
+            throw "main.py APP_VERSION=$py passt nicht zum Branch/Tag '$env:GITHUB_REF_NAME' - Build abgebrochen, sonst erschiene eine falsch versionierte App. Release-Zweig zuerst bumpen!"
+          }
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
