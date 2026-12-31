@@ -4,6 +4,11 @@ Vorher matchte der Setup-Coach Klassen nur per Fahrzeugnamen-Substring;
 der Katsura ST2000 (Klasse Super Touring) fiel dadurch durch alle
 Klassen-Regeln und erhielt nur den universellen Fallback.
 """
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from r3e_core.rules import (
     CAR_ADJUSTABLE,
     Ctx,
