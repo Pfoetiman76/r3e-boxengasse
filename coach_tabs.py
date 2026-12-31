@@ -25,7 +25,7 @@ from pathlib import Path
 from PySide6.QtCore import QTimer, QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QPainter, QPen, QColor
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QLabel,
+    QButtonGroup, QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QLabel,
     QPushButton, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
@@ -289,12 +289,53 @@ class AnalyseTab(QWidget):
         run = QPushButton("Analysieren")
         run.clicked.connect(self._run)
         grid.addWidget(run, 1, 0, 1, 3)
+        # 0.3.3.0: Ansicht umschalten - "Maßnahmen" (nur die konkreten
+        # Setup-Vorschläge, Standard) oder "Vollständig" (der ausführliche
+        # Bericht mit allen Findings). Das Ergebnis wird gespeichert,
+        # Umschalten analysiert die Datei nicht neu.
+        self.mode = "ma"
+        self._result = None
+        self._mode_group = QButtonGroup(self)
+        self._mode_group.setExclusive(True)
+        for col, (key, label) in enumerate((("ma", "Maßnahmen"), ("full", "Vollständig"))):
+            btn = QPushButton(label)
+            btn.setCheckable(True)
+            btn.setChecked(key == "ma")
+            btn.clicked.connect(lambda *_, k=key: self._set_mode(k))
+            self._mode_group.addButton(btn)
+            grid.addWidget(btn, 2, col)
         self.out = QPlainTextEdit()
         self.out.setReadOnly(True)
-        grid.addWidget(self.out, 2, 0, 1, 3)
+        grid.addWidget(self.out, 3, 0, 1, 3)
         lay.addWidget(box)
         lay.setRowStretch(0, 1)
         self.path = None
+
+    def _set_mode(self, mode):
+        if mode == self.mode:
+            return
+        self.mode = mode
+        self._render()
+
+    def _render(self):
+        """0.3.3.0: Ausgabe je Ansicht - Maßnahmen oder Vollständig."""
+        if self._result is None:
+            return
+        session, findings, advice, vehicle, vehicle_class = self._result
+        sub = vehicle or "unbekanntes Fahrzeug"
+        if vehicle_class:
+            sub += f" · Klasse {vehicle_class}"
+        if self.mode == "ma":
+            from r3e_core.advice import ADVICE_HEADER, NO_ADVICE, render_lines
+            lines = [f"R3E Boxengasse — Maßnahmen ({sub})", "-" * 60, ADVICE_HEADER["de"], ""]
+            if advice:
+                lines.extend(render_lines(advice, lang="de"))
+            else:
+                lines.append(NO_ADVICE["de"])
+            self.out.setPlainText("\n".join(lines))
+        else:
+            from r3e_core.report import render_text
+            self.out.setPlainText(render_text(findings, session, lang="de", advice=advice))
 
     def _pick(self):
         p, _ = QFileDialog.getOpenFileName(
@@ -330,8 +371,8 @@ class AnalyseTab(QWidget):
                 ctx.tyre_windows = windows
             findings = analyze(session, ctx)
             advice = build_advice(findings, vehicle=vehicle, vehicle_class=vehicle_class)
-            from r3e_core.report import render_text
-            self.out.setPlainText(render_text(findings, session, lang="de", advice=advice))
+            self._result = (session, findings, advice, vehicle or "", vehicle_class)
+            self._render()
         except Exception as exc:
             self.out.setPlainText(f"Analyse fehlgeschlagen: {exc}")
 
