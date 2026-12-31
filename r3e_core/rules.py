@@ -177,7 +177,8 @@ def vehicle_class_name(class_id):
         try:
             with open(p, "r", encoding="utf-8") as fh:
                 classes = (_json.load(fh) or {}).get("classes", {})
-            return str(classes.get(cid, "") or "")
+            # FIX 0.3.2.0: JSON-Schluessel sind Strings ("1710"), nicht int
+            return str(classes.get(str(cid), "") or "")
         except Exception:
             continue
     return ""
