@@ -1469,14 +1469,21 @@ class OverlayStyleMixin:
                 cfg = vr_overlay.load_config(VR_CONFIG_PATH)
                 hd = set(x for x in (cfg.get("vr_hidden", []) or []) if isinstance(x, str))
                 vo = set(x for x in (cfg.get("vr_vronly", []) or []) if isinstance(x, str))
+                bo = set(x for x in (cfg.get("vr_both", []) or []) if isinstance(x, str))
                 hd.discard(_cls2)
                 vo.discard(_cls2)
+                bo.discard(_cls2)
                 if m == "monitor":
                     hd.add(_cls2)
                 elif m == "vr":
                     vo.add(_cls2)
+                elif m == "both":
+                    bo.add(_cls2)
+                else:
+                    hd.add(_cls2)
                 vr_overlay.save_config(VR_CONFIG_PATH,
-                                        {"vr_hidden": sorted(hd), "vr_vronly": sorted(vo)})
+                                        {"vr_hidden": sorted(hd), "vr_vronly": sorted(vo),
+                                         "vr_both": sorted(bo)})
             except Exception:
                 pass
             try:
@@ -6565,15 +6572,17 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
     def vr_arrange_targets(self):
         out = []
         try:
-            _vronly = vr_overlay.vronly_classes(vr_overlay.load_config(VR_CONFIG_PATH))
+            _cfg = vr_overlay.load_config(VR_CONFIG_PATH)
         except Exception:
-            _vronly = set()
+            _cfg = {}
         for w in self.all_overlay_windows():
             try:
-                # 0.4.2.0: "nur VR"-Overlays sind am Monitor versteckt,
-                # koennen im Anordnen-Modus aber trotzdem bearbeitet werden.
-                if w.frameGeometry().width() > 0 and (
-                        w.isVisible() or type(w).__name__ in _vronly):
+                _mode = vr_overlay.mode_of(_cfg, type(w).__name__)
+                # Nur Monitor wird nicht in VR angeordnet. "Nur VR"-Fenster
+                # sind am Monitor versteckt, koennen aber trotzdem bearbeitet
+                # werden; "Beide" muss am Monitor sichtbar sein.
+                if _mode != "monitor" and w.frameGeometry().width() > 0 and (
+                        w.isVisible() or _mode == "vr"):
                     out.append(w)
             except Exception:
                 pass
@@ -6679,19 +6688,24 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         w = getattr(self, attr, None)
         if w is None:
             return
-        mode = mode if mode in ("both", "monitor", "vr") else "both"
+        mode = mode if mode in ("both", "monitor", "vr") else "monitor"
         try:
             cfg = vr_overlay.load_config(VR_CONFIG_PATH)
             cls = type(w).__name__
             hd = set(x for x in (cfg.get("vr_hidden", []) or []) if isinstance(x, str))
             vo = set(x for x in (cfg.get("vr_vronly", []) or []) if isinstance(x, str))
+            bo = set(x for x in (cfg.get("vr_both", []) or []) if isinstance(x, str))
             hd.discard(cls)
             vo.discard(cls)
+            bo.discard(cls)
             if mode == "monitor":
                 hd.add(cls)
             elif mode == "vr":
                 vo.add(cls)
-            self._vr_save_config(vr_hidden=sorted(hd), vr_vronly=sorted(vo))
+            else:
+                bo.add(cls)
+            self._vr_save_config(vr_hidden=sorted(hd), vr_vronly=sorted(vo),
+                                 vr_both=sorted(bo))
         except Exception:
             pass
         try:
@@ -6842,9 +6856,9 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
                 _w0 = getattr(self, attr, None)
                 combo.setCurrentIndex({"both": 0, "monitor": 1, "vr": 2}[
                     vr_overlay.mode_of(vr_overlay.load_config(VR_CONFIG_PATH),
-                                       type(_w0).__name__) if _w0 is not None else "both"])
+                                       type(_w0).__name__) if _w0 is not None else "monitor"])
             except Exception:
-                combo.setCurrentIndex(0)
+                combo.setCurrentIndex(1)  # Monitor = sicherer Standard
             combo.setToolTip("Beide = Monitor + VR, Monitor = nur am Desktop,\nVR = nur in der Brille (am Monitor unsichtbar)")
             combo.currentIndexChanged.connect(
                 lambda idx, a=attr: self.set_overlay_mode(a, ("both", "monitor", "vr")[idx]))
@@ -7250,7 +7264,7 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         try:
             _mode = vr_overlay.mode_of(vr_overlay.load_config(VR_CONFIG_PATH), "PitOverlayWindow")
         except Exception:
-            _mode = "both"
+            _mode = "monitor"
         if in_pit:
             if win is None:
                 win = PitOverlayWindow(); self.pit_overlay_window = win

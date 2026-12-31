@@ -165,12 +165,14 @@ def depth_from_config():
 @case
 def mode_of_und_filter():
     """Anzeige-Modus + hidden/vronly-Filter (nur Strings zaehlen)."""
-    cfg = {"vr_hidden": ["A"], "vr_vronly": ["B"]}
+    cfg = {"vr_hidden": ["A"], "vr_vronly": ["B"], "vr_both": ["C"]}
     assert vo.mode_of(cfg, "A") == "monitor"
     assert vo.mode_of(cfg, "B") == "vr"
     assert vo.mode_of(cfg, "C") == "both"
+    assert vo.mode_of(cfg, "D") == "monitor"
     assert vo.hidden_classes(cfg) == {"A"}
     assert vo.vronly_classes(cfg) == {"B"}
+    assert vo.both_classes(cfg) == {"C"}
     assert vo.hidden_classes({"vr_hidden": ["A", 5, None]}) == {"A"}
     assert vo.vronly_classes({}) == set()
 
@@ -185,11 +187,15 @@ def config_roundtrip():
         vo.save_config(p, {"vr_width_m": 2.5, "vr_opacity": 80,
                            "vr_hidden": ["DeltaBoard"],
                            "vr_vronly": ["FuelBoard"],
+                           "vr_both": ["StrategyBoard"],
                            "vr_tilt": {"FuelBoard": [15.0, -10.0]}})
         cfg = vo.load_config(p)
         assert cfg["vr_width_m"] == 2.5 and cfg["vr_opacity"] == 80
         assert cfg["vr_hidden"] == ["DeltaBoard"]
         assert cfg["vr_vronly"] == ["FuelBoard"]
+        assert cfg["vr_both"] == ["StrategyBoard"]
+        assert vo.mode_of(cfg, "StrategyBoard") == "both"
+        assert vo.mode_of(cfg, "NeuBoard") == "monitor"
         assert cfg["vr_tilt"]["FuelBoard"] == [15.0, -10.0]
         assert cfg["show_frame"] is False  # 0.3.1.1: DEFAULTS (PitBoss-Layout) bleiben erhalten
         assert cfg["vr_backdrop"] == vo.DEFAULTS["vr_backdrop"]
@@ -230,11 +236,10 @@ def mirror_pose_update():
 
 @case
 def defaults_v3():
-    """0.4.2.0: vr_vronly und vr_tilt sind Teil der DEFAULTS."""
-    # 0.3.1.1: PitBoss-Layout als DEFAULTS
-    assert vo.DEFAULTS.get("vr_vronly") == ["BlindSpotOverlayWindow", "CoachStrategyWindow",
-        "CornerNameOverlayWindow", "DamageOverlayWindow", "GapLineOverlayWindow",
-        "OverlayWindow", "PitOverlayWindow"]
+    """VR-Modi und Pose-Defaults; neue Overlays standardmaessig nur Monitor."""
+    assert vo.DEFAULTS.get("vr_vronly") == []
+    assert vo.DEFAULTS.get("vr_both") == []
+    assert vo.mode_of(vo.DEFAULTS, "NeuOverlay") == "monitor"
     assert vo.DEFAULTS.get("vr_tilt", {}).get("PitOverlayWindow") == [0.0, -55.0]
     assert vo.DEFAULTS.get("vr_depth", {}).get("PitOverlayWindow") == 2.0
     assert vo.DEFAULTS.get("vr_zoom") == 1.0
