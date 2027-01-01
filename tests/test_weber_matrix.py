@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from r3e_core.rules import Ctx, Finding
-from r3e_core.balance import analyze_balance, extract_corners
+from r3e_core.balance import analyze_balance
 from r3e_core.advice import build_advice
 
 DT = 0.05

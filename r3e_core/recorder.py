@@ -313,8 +313,8 @@ class Recorder:
             self._set_state(STATE_WAITING)
             return
         if frame.version and frame.version[0] == 3 and frame.version[1] > 6:
-            self.warning = (f"R3E-Schnittstelle {frame.version[0]}.{frame.version[1]} ist"
-                            "neuer als die unterstützte Version 3.6 — Kanäle ggf. unvollständig.")
+            self.warning = (f"R3E-Schnittstelle {frame.version[0]}.{frame.version[1]} "
+                            "ist neuer als die unterstützte Version 3.6 — Kanäle ggf. unvollständig.")
         if frame.in_menus or frame.paused:
             # Menü/Pause: aktuelle Sitzung sauber abschließen; bei Rückkehr
             # zur Strecke beginnt automatisch eine neue Datei.

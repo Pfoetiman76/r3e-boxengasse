@@ -8,8 +8,6 @@ import sys
 import subprocess
 import shutil
 import time
-import urllib.request
-import urllib.error
 from dataclasses import dataclass, astuple as _dc_astuple, fields as _dc_fields
 from datetime import datetime
 from pathlib import Path
@@ -21,7 +19,7 @@ from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGroupBox, QGridLayout, QHBoxLayout, QLabel,
     QLineEdit, QMainWindow, QMessageBox, QPushButton, QTableWidget, QComboBox,
     QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget, QTabWidget, QFrame,
-    QCheckBox, QSpinBox, QProgressDialog, QSizeGrip, QDialog, QDialogButtonBox, QScrollArea, QSlider, QMenu
+    QCheckBox, QProgressDialog, QSizeGrip, QDialog, QDialogButtonBox, QScrollArea, QSlider, QMenu
 )
 
 import ctypes

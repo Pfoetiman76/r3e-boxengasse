@@ -16,7 +16,6 @@ Shared Memory über OpenFileMappingW angebunden.
 
 import ctypes as _ctypes
 import os
-import sys
 import time
 
 R3E_SHARED_MEMORY_NAME = "$R3E"

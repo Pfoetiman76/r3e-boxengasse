@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import threading
 import time
 from pathlib import Path
@@ -26,7 +25,7 @@ from PySide6.QtCore import QTimer, QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QPainter, QPen, QColor
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QLabel,
-    QPushButton, QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
+    QPushButton, QPlainTextEdit, QVBoxLayout, QWidget,
 )
 
 from r3e_core.r3e_shared import R3EMemory
