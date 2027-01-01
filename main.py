@@ -676,8 +676,10 @@ def fnum(v, default=0.0) -> float:
 
 
 def fmt_lap_time(seconds: float, signed: bool = False) -> str:
-    """Format absolute lap/sector times as [m]:ss.000, e.g. 1:54.321.
+    """Format absolute lap/sector times as mm:ss.000, e.g. 01:54.321.
     For signed=True, keeps +/- in front of the formatted absolute value.
+    0.3.3.5: Minuten immer zweistellig (Marcels Wunsch) - 1:54.321 wird
+    zu 01:54.321, 8:00.000 zu 08:00.000 (Nordschleife).
     """
     try:
         x = float(seconds)
@@ -696,7 +698,7 @@ def fmt_lap_time(seconds: float, signed: bool = False) -> str:
         return "-"
     minutes = int(x // 60)
     rest = x - minutes * 60
-    return f"{sign}{minutes}:{rest:06.3f}"
+    return f"{sign}{minutes:02d}:{rest:06.3f}"
 
 
 
