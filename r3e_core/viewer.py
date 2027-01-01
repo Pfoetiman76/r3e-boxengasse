@@ -59,7 +59,7 @@ class Lap:
 
     def __repr__(self):  # pragma: no cover - Debug-Hilfe
         return (f"Lap({self.lap_no}, {self.start}..{self.end}, "
-                f"valid={self.valid}, {self.lap_time:.2f}s)")
+                f"valid={self.valid}, {int(self.lap_time // 60):02d}:{self.lap_time % 60:06.3f}s)")
 
 
 class ViewerData:

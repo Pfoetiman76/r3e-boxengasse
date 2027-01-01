@@ -197,6 +197,19 @@ class DashboardTab(QWidget):
             self.tts_engine.speak("Boxenstopp: " + ", ".join(lines))
 
 
+def _fmt_lap_mmss(t):
+    """0.3.3.6: Rundenzeiten im Viewer-Tab einheitlich als mm:ss.sss
+    (Marcels Wunsch, konsistent zu fmt_lap_time() in main.py)."""
+    try:
+        x = float(t)
+    except Exception:
+        return "-"
+    if x < 0:
+        return "-"
+    m = int(x // 60)
+    return f"{m:02d}:{x - m * 60:06.3f}"
+
+
 class RecordTab(QWidget):
     """Recorder: 44-Spalten-.coachlog in eigenem Thread."""
 
@@ -568,11 +581,11 @@ class ViewerTab(QWidget):
         self.lap_combo.clear()
         for lap in self.data.laps:
             mark = "" if lap.valid else " (ungültig)"
-            self.lap_combo.addItem(f"Runde {lap.lap_no} · {lap.lap_time:.2f} s{mark}")
+            self.lap_combo.addItem(f"Runde {lap.lap_no} · {_fmt_lap_mmss(lap.lap_time)}{mark}")
         best = self.data.fastest
         self.best_label.setText(
             "Referenz (Runde B): automatisch schnellste gültige Runde "
-            + (f"(Runde {best.lap_no}, {best.lap_time:.2f} s)" if best else "— keine"))
+            + (f"(Runde {best.lap_no}, {_fmt_lap_mmss(best.lap_time)})" if best else "— keine"))
         self.status_label.setText(f"{len(self.data.laps)} Runden geladen.")
         self._load_analytics(p)
 
