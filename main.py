@@ -8692,11 +8692,20 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             self.live_coach_line = "aktuell ok"
 
     def capture_tick(self):
-        self.snapshot(silent=True)
+        # Die 10-Hz-Aufnahme verwendet dasselbe Sample wie live_tick(). So wird
+        # $R3E nicht in zwei unmittelbar aufeinanderfolgenden Timern erneut
+        # geoeffnet und vollstaendig kopiert. Die Identitaetspruefung verhindert
+        # doppelte Samples, falls der Capture-Timer vor dem naechsten Live-Tick
+        # ausloest. Manuelle Snapshots lesen weiterhin frisch aus dem Spiel.
+        s = getattr(self, "last_live_sample", None)
+        if s is None or s is getattr(self, "_last_capture_sample", None):
+            return
+        self._last_capture_sample = s
+        self.snapshot(silent=True, sample=s)
 
-    def snapshot(self, silent: bool = False):
+    def snapshot(self, silent: bool = False, sample=None):
         try:
-            s = self.reader.read_sample()
+            s = sample if sample is not None else self.reader.read_sample()
         except Exception as e:
             if not silent:
                 QMessageBox.warning(self, "RaceRoom Shared Memory", f"Konnte RaceRoom-Daten ($R3E) nicht lesen:\n{e}\n\nLäuft RaceRoom und bist du in einer Session?")
