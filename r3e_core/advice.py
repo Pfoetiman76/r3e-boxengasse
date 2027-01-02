@@ -141,7 +141,11 @@ def _delta_advice(rule, severity, field, delta, reason_de, reason_en, values):
     current = _num((values or {}).get(field))
     unit = _unit(field)
     amount = _fmt(_disp(field, float(abs(delta))))
-    word_de, word_en = ("erhöhen", "raise") if delta > 0 else ("senken", "lower")
+    if field == "brake_bias":
+        # 0.4.1 Marcel: Bremsbalance nicht "erhöhen/senken", sondern Richtung
+        word_de, word_en = ("nach vorne", "forward") if delta > 0 else ("nach hinten", "rearward")
+    else:
+        word_de, word_en = ("erhöhen", "raise") if delta > 0 else ("senken", "lower")
     if current is not None:
         return _with_value(rule, severity, field, current, current + delta,
                            f"{word_de} um {amount} {unit}", f"{word_en} by {amount} {unit}", reason_de, reason_en)
@@ -442,28 +446,14 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None, vehicle_class
                                     f"der Reifen dort trägt mehr Last (Rest-Grip-Spreizung).",
                               "en": f"One step more negative camber {axle_en} on the {low_en} side — "
                                     f"that tyre carries more load (remaining-grip split)."}))
-        elif rule == "brake_balance":
-            direction = data.get("direction", "too_front")
-            # Prozentpunkte aus der gemessenen Scheiben-Spreizung statt
-            # fix 2 % (Schwelle 60 C: siehe rule_brakes), konsistent mit
-            # dem Finding-Text (rules liefert bias_pct mit).
-            spread_c = None
-            front, rear = _num(data.get("front")), _num(data.get("rear"))
-            if front is not None and rear is not None:
-                spread_c = abs(front - rear)
-            pct = _bias_pct_for_disc_spread(spread_c, data.get("lockups"))
-            _given = _num(data.get("bias_pct"))
-            if _given is not None and _given > 0:
-                pct = _given
-            delta = -float(pct) if direction == "too_front" else float(pct)
-            reason_de = ("vordere Bremsscheiben deutlich heißer als hintige"
-                         if direction == "too_front"
-                         else "hintere Bremsscheiben deutlich heißer als vordere")
-            reason_en = ("front brake discs much hotter than rears"
-                         if direction == "too_front"
-                         else "rear brake discs much hotter than fronts")
-            out.append(_delta_advice(rule, sev, "brake_bias", delta,
-                                     reason_de, reason_en, chassis))
+        elif rule == "brake_lockups":
+            # 0.4.1: Lockup-basiert, kein konkreter Prozentwert (Richtung aus
+            # den Daten nicht ableitbar). Freitext-Advice mit Feld brake_bias.
+            lockups = _num(data.get("lockups")) or 0
+            out.append(_delta_advice(rule, sev, "brake_bias", -2.0,
+                                     f"{int(lockups)} Lockups erkannt — Richtung hinten testen",
+                                     f"{int(lockups)} lock-ups detected — try rearward",
+                                     chassis))
         elif rule == "tyre_temp_balance":
             direction = data.get("direction", "front_hot")
             field = "pressure_front" if direction == "front_hot" else "pressure_rear"
