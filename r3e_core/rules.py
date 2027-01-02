@@ -46,6 +46,9 @@ UNIVERSAL_FIELDS = {
     "camber_front", "camber_rear",
     "pressure_front", "pressure_rear",
     "ride_height_front", "ride_height_rear",
+    # 0.4.2.2: Dämpfer sind bei ALLEN R3E-Fahrzeugen einstellbar (Setup-Inventar)
+    "damper_front_rebound", "damper_rear_rebound",
+    "damper_front_bump", "damper_rear_bump",
 }
 
 CAR_ADJUSTABLE = {
@@ -86,6 +89,8 @@ CLASS_ADJUSTABLE = [
         "camber_front", "camber_rear",
         "pressure_front", "pressure_rear",
         "ride_height_front", "ride_height_rear",
+        "damper_front_rebound", "damper_rear_rebound",
+        "damper_front_bump", "damper_rear_bump",
     }),
     # 0.4.1: Renault Laguna STCC/STW — Heckflügel NICHT verstellbar (Marcels Feedback)
     "laguna": {
@@ -93,6 +98,8 @@ CLASS_ADJUSTABLE = [
         "camber_front", "camber_rear",
         "pressure_front", "pressure_rear",
         "ride_height_front", "ride_height_rear",
+        "damper_front_rebound", "damper_rear_rebound",
+        "damper_front_bump", "damper_rear_bump",
     },
     # 0.4.1: STCC (z. B. Renault Laguna) hat KEINEN verstellbaren Heckflügel
     ("stcc", {
@@ -100,12 +107,16 @@ CLASS_ADJUSTABLE = [
         "camber_front", "camber_rear",
         "pressure_front", "pressure_rear",
         "ride_height_front", "ride_height_rear",
+        "damper_front_rebound", "damper_rear_rebound",
+        "damper_front_bump", "damper_rear_bump",
     }),
     ("stw", {
         "arb_front", "arb_rear", "brake_bias",
         "camber_front", "camber_rear",
         "pressure_front", "pressure_rear",
         "ride_height_front", "ride_height_rear",
+        "damper_front_rebound", "damper_rear_rebound",
+        "damper_front_bump", "damper_rear_bump",
     }),
     ("gt3", {
         "arb_front", "arb_rear", "camber_front", "camber_rear",
