@@ -1,7 +1,7 @@
 """RaceRoom Racing Experience (R3E) - Shared-Memory-Reader fuer PitBoss R3E.
 
 Standalone, stdlib-only: liest den Shared-Memory-Block ``$R3E`` des Spiels und bildet ihn auf
-PitBoss' ``Sample`` ab, sodass Overlays, Recording, Rundenanalyse, Spotter-Daten usw. darauf laufen.
+PitBoss' ``Sample`` ab, sodass Dashboard, Recording und Rundenanalyse darauf aufsetzen.
 
 Quelle der Struktur: Sector3 Studios ``r3e-api/sample-c/src/r3e.h`` (Version 3.5, ``#pragma
 pack(1)``). Die ctypes-Klassen unten wurden maschinell aus diesem Header erzeugt und gegen
@@ -618,21 +618,23 @@ class R3EReader:
     def read_object(self) -> "R3EShared":
         return R3EShared.from_buffer_copy(self._read_raw())
 
-    # ----- Fahrerliste (robust ueber all_drivers_offset/driver_data_size) -----
-    def _drivers(self, raw: bytes, d: "R3EShared"):
+    # ----- Ego-Index ohne vollständige Gegnerliste -------------------------
+    def _ego_index(self, raw: bytes, d: "R3EShared", ego_slot: int) -> int:
+        """Findet den Ego-Eintrag in einem einzigen Durchlauf."""
         n = max(0, min(int(d.num_cars), R3E_NUM_DRIVERS_MAX))
-        base = int(d.all_drivers_offset) + 4  # all_drivers_offset zeigt auf num_cars (int32), danach das Array
+        base = int(d.all_drivers_offset) + 4
         stride = int(d.driver_data_size) or ctypes.sizeof(R3EDriverData)
         need = ctypes.sizeof(R3EDriverData)
-        out = []
         if base < 4 or stride < need:
-            return out
+            return -1
         for i in range(n):
             o = base + i * stride
             if o + need > len(raw):
                 break
-            out.append(R3EDriverData.from_buffer_copy(raw, o))
-        return out
+            dr = R3EDriverData.from_buffer_copy(raw, o)
+            if int(dr.driver_info.slot_id) == ego_slot:
+                return i
+        return -1
 
     def _layout_warning(self, d: "R3EShared") -> str:
         """Erkennt, wenn das Spiel einen anderen Speicheraufbau meldet als r3e.h 3.5 (z.B. nach einem Spiel-Update)."""
@@ -759,21 +761,13 @@ class R3EReader:
         self.layout_warning = self._layout_warning(d)
         n_cars = int(d.num_cars)
         if n_cars <= 0:
-            # 0.3.2.1: Manche Sessions (z. B. Training ohne Gegner) melden
-            # num_cars = 0, obwohl der Spieler faehrt. Nur ohne Fahrzeug/
-            # im Menue/Replay ist das ein echter Fehler; auf der Strecke wird
-            # ohne Gegnerliste weitergearbeitet (Gegner-/Abstand-Features
-            # bleiben dann leer, alle eigenen Werte kommen aus dem Kopfblock).
+            # Manche Sessions melden num_cars = 0, obwohl der Spieler faehrt.
+            # Auf der Strecke werden die eigenen Kopfblock-Werte weiterverwendet.
             if int(d.game_in_menus) == 1 or int(d.game_in_replay) == 1 or int(d.control_type) != 0:
                 raise RuntimeError("RaceRoom: keine aktiven Fahrzeuge (noch nicht in einer Session).")
 
-        drivers = self._drivers(raw, d)
         ego_slot = int(d.vehicle_info.slot_id)
-        ego_idx = -1
-        for i, dr in enumerate(drivers):
-            if int(dr.driver_info.slot_id) == ego_slot:
-                ego_idx = i
-                break
+        ego_idx = self._ego_index(raw, d, ego_slot)
 
         self._detect_sectors(d)
         completed = _na_int(d.completed_laps, 0)
@@ -804,25 +798,9 @@ class R3EReader:
         def brake_temp(i):
             return _pos(d.brake_temp[i].current_temp)
 
-        # Gegner: Spotter-Positionen + Ueberholalarm-Abstaende
-        opps, behind = [], []
-        track_len = _pos(d.layout_length)
         my_dist = _pos(d.lap_distance)
-        for i, dr in enumerate(drivers):
-            if i == ego_idx:
-                continue
-            pit = int(dr.in_pitlane) == 1
-            opps.append((int(dr.driver_info.slot_id), _f(dr.position.x), _f(dr.position.z), pit))
-            if not pit and track_len > 1.0 and _f(dr.lap_distance, -1.0) >= 0.0:
-                db = (my_dist - _f(dr.lap_distance)) % track_len
-                if 0.5 < db < 400.0:
-                    cid = int(dr.driver_info.class_id)
-                    behind.append((int(dr.place), _txt(dr.driver_info.name),
-                                   self.class_names.get(cid) or (f"R3E Class {cid}" if cid > 0 else ""), db))
-        behind.sort(key=lambda e: e[3])
-        behind = behind[:6]
 
-        # Flaggen -> mGamePhase / mYellowFlagState / mFlag-Konvention des FlagOverlays
+        # Flaggen fuer CSV und Auswertungen
         fl = d.flags
         phase = _PHASE_MAP.get(int(d.session_phase), 0)
         if int(fl.checkered) == 1:
@@ -848,41 +826,10 @@ class R3EReader:
         tw = self._tire_window(d)
         gap_leader = _f(d.lap_time_delta_leader, -1.0)
 
-        # 0.3.2.0: Fallback fuer Abstand vorn/hinten. RaceRoom fuellt
-        # mTimeDeltaFront/mTimeDeltaBehind nur in echten Rennen und nur bei
-        # Gegnern in unmittelbarer Zeit-Naehe (-1 = nicht verfuegbar). PitBoss
-        # berechnet den Abstand dann selbst aus der Streckenposition der
-        # Gegner (lap_distance) und dem eigenen Tempo: Abstand in Metern
-        # geteilt durch eigene Geschwindigkeit. Gegner in der Box zaehlen
-        # nicht; Werte ueber 400 m werden ignoriert.
+        # Nur die vom Spiel gelieferten Zeitabstaende, keine zusätzliche
+        # Gegnerberechnung.
         gap_front = _gap(d.time_delta_front)
         gap_back = _gap(d.time_delta_behind)
-        spd_ms = _pos(d.car_speed)
-        if (gap_front <= 0.0 or gap_back <= 0.0) and track_len > 1.0 and my_dist >= 0.0 and spd_ms > 2.0:
-            ahead_d = None
-            behind_d = None
-            for i, dr in enumerate(drivers):
-                if i == ego_idx:
-                    continue
-                if int(dr.in_pitlane) == 1:
-                    continue
-                od = _f(dr.lap_distance, -1.0)
-                if od < 0.0:
-                    continue
-                dd = (od - my_dist) % track_len
-                if dd > track_len / 2.0:
-                    dd -= track_len  # negativ = Gegner liegt hinter uns
-                if 0.0 < dd < 400.0:
-                    if ahead_d is None or dd < ahead_d:
-                        ahead_d = dd
-                elif -400.0 < dd < 0.0:
-                    b = -dd
-                    if behind_d is None or b < behind_d:
-                        behind_d = b
-            if gap_front <= 0.0 and ahead_d is not None:
-                gap_front = ahead_d / spd_ms
-            if gap_back <= 0.0 and behind_d is not None:
-                gap_back = behind_d / spd_ms
 
         kw = dict(
             timestamp=datetime.now().isoformat(timespec="milliseconds"),
@@ -954,8 +901,6 @@ class R3EReader:
             num_pitstops=_na_int(d.num_pitstops, 0),
             gap_ahead_s=gap_front,
             gap_behind_s=gap_back,
-            opponents=tuple(opps),
-            opponents_behind=tuple(behind),
             game_phase=phase,
             yellow_flag_state=yellow_state,
             player_flag=player_flag,
@@ -1126,9 +1071,7 @@ def _selftest() -> int:
     check("Boxenstopps", s.num_pitstops == 1)
     check("Platz", s.place == 2)
     check("Gaps", abs(s.gap_ahead_s - 1.35) < 1e-6 and abs(s.gap_behind_s - 0.82) < 1e-6)
-    check("Gegner ohne Ego", len(s.opponents) == 3 and all(o[0] != 7 for o in s.opponents), s.opponents)
-    check("Hintermann <400 m, nicht Box", len(s.opponents_behind) == 1 and s.opponents_behind[0][0] == 1
-          and abs(s.opponents_behind[0][3] - 60.0) < 1e-3, s.opponents_behind)
+    check("Ego-Index und Slot", s.player_idx == 1 and s.telem_id == 7, (s.player_idx, s.telem_id))
     check("VE-Anteil", abs(s.virtual_energy - 0.6) < 1e-6)
     check("FFB normiert", abs(s.ffb_torque - 0.35) < 1e-6)
     check("Fahrer im Auto", s.player_has_vehicle is True)
@@ -1173,11 +1116,10 @@ def _selftest() -> int:
             check(f"Fehlerfall {label}", False, "(keine Exception)")
         except RuntimeError as e:
             check(f"Fehlerfall {label}", needle in str(e), str(e))
-    # 0.3.2.1: Solo-Session (num_cars = 0) auf der Strecke: keine Exception,
-    # eigene Werte vollstaendig, Gegner-/Abstand-Listen leer.
+    # Solo-Session (num_cars = 0) auf der Strecke: keine Exception.
     d8 = make_demo_shared(); d8.num_cars = 0; d8.game_in_menus = 0; d8.control_type = 0
     s8 = R3EReader(_FakeSample, raw_provider=lambda: bytes(d8), env={}).read_sample()
-    check("Solo (num_cars=0) auf Strecke laeuft weiter", s8.speed_kmh > 0.0 and s8.opponents == () and s8.opponents_behind == (), (s8.speed_kmh, s8.opponents))
+    check("Solo (num_cars=0) auf Strecke laeuft weiter", s8.speed_kmh > 0.0 and s8.player_idx == 0, (s8.speed_kmh, s8.player_idx))
 
     # Nullspeicher (Mapping existiert, Spiel schreibt nicht)
     try:

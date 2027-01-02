@@ -12,9 +12,7 @@ Start
 
 Funktionen
 ----------
-- Live-Overlays: Reifen (Temp/Druck/Verschleiss/Flatspot mit den Fenstern des Spiels), Bremsen,
-  Pedale/Lenkung, Delta, Sektoren, Pit-Fenster/Standzeit, Fahrzeugschaden, Flaggen,
-  Spotter/Ueberholalarm, Gegnerabstaende
+- Live-Telemetrie mit Verbindungsstatus und Dashboard
 - Recording pro Session (CSV), Rundenanalyse, saubere Runden, Referenzrunde (Export/Import)
 - Input-Coach, Limit-Coach, Fahrer-/Hardwareprofil, Live-Coach (lokal, ohne KI-Dienst), Sprachausgabe (Piper/SAPI)
 - Reports und CSV unter Dokumente\R3E Boxengasse\

@@ -21,8 +21,8 @@ Aufgaben hier (rein, ohne PySide6, per Selftest pruefbar):
   * ``pending_announcements()``: das announce-Feld (z. B.
     ["Motor ausschalten"]) je Strategie-Update (ts) GENAU EINMAL als
     TTS-Text liefern - PitBoss liest das bei der Boxeneinfahrt vor.
-  * ``summary()``: aufbereitete Anzeigezeilen fuer das Overlay-Fenster
-    (CoachStrategyWindow in main.py); reine Daten, kein Qt.
+  * ``summary()``: aufbereitete Anzeigezeilen fuer die Pitstop-Ansicht;
+    reine Daten, kein Qt.
 
 Lektion aus dem Coach (PR #26): session_type 0 = Practice ist NICHT
 falsy-behandeln - 0 ist ein gueltiger Wert.
@@ -154,10 +154,10 @@ class CoachHandoff:
         self._announced_ts = ts
         return announce
 
-    # -- Aufbereitung fuer das Overlay ----------------------------------------
+    # -- Aufbereitung fuer die Pitstop-Ansicht -------------------------------
 
     def summary(self, data):
-        """Anzeigezeilen fuer das CoachStrategyWindow.
+        """Anzeigezeilen fuer die Pitstop- und Strategieansicht.
 
         Rueckgabe: dict mit
           headline  - z. B. "Runde 3/8" oder "Training"

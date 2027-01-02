@@ -2,9 +2,9 @@
 
 **PitBoss-Basis mit integriertem Setup-Coach** — RaceRoom Racing Experience.
 
-Die Boxengasse ist die PitBoss-Oberfläche (Live-Overlays, Spotter, Coach, VR-Tafel,
-Piper-Sprachausgabe, Profil, Reports, In-App-Updater) mit den Kernfunktionen des
-R3E Setup-Coach als zusätzlichem Navi-Reiter **SETUP-COACH**:
+Die Boxengasse bündelt Telemetrie, Dashboard, Recording, Coaching, Piper-Sprachausgabe,
+Profile, Reports und In-App-Updater mit den Kernfunktionen des R3E Setup-Coach als
+zusätzlichem Navi-Reiter **SETUP-COACH**:
 
 | Unterreiter | Funktion | Kern |
 | --- | --- | --- |

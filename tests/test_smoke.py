@@ -31,7 +31,6 @@ def test_import_r3e_core():
 def test_import_pitboss_modules():
     import coach_strategy  # noqa: F401
     import raceroom_sm  # noqa: F401
-    import blindspot  # noqa: F401
     import updater  # noqa: F401
     try:
         import tts  # noqa: F401
