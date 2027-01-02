@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "r3e-boxengasse"
-version = "0.3.0.0"
+version = "0.4.3.0"
 description = "R3E Boxengasse: PitBoss-Basis mit integriertem Setup-Coach (RaceRoom Racing Experience)"
 requires-python = ">=3.10"
 dependencies = [
