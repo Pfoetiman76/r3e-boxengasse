@@ -371,7 +371,7 @@ def rule_tyre_temps(session, ctx):
         _advice = ([{"de": "Bei Fronttrieblern normal — keine Setup-Änderung nötig.",
                      "en": "Normal for front-wheel drive — no setup change needed."}]
                    if fwd else
-                   [{"de": "Stabi vorne eine Stufe weicher und/oder Bremsbalance 1–2 % nach hinten verschieben (R3E-Menü: Fahrwerk/Bremsen).",
+                   [{"de": "Stabi vorne eine Stufe weicher (weniger N/mm) und/oder Bremsbalance 1–2 % nach hinten verschieben (R3E-Menü: Fahrwerk/Bremsen).",
                      "en": "Soften the front anti-roll bar one step and/or move brake balance 1–2 % rearward (R3E menu: Suspension/Brakes)."},
                     {"de": f"Reifendruck vorne um {_kpa} kPa senken.",
                      "en": f"Lower front tyre pressure by {_kpa} kPa."}])
@@ -387,7 +387,7 @@ def rule_tyre_temps(session, ctx):
             {"de": f"Hinterreifen deutlich heißer als Vorderreifen (hinten {rear:.1f} °C, vorne {front:.1f} °C) — Heck rutscht / zu wenig Heck-Abstützung.",
              "en": f"Rear tyres much hotter than fronts (rear {rear:.1f} °C, front {front:.1f} °C) — rear sliding / not enough rear support."},
             _kpa = kpa_for_axle_spread(rear - front)
-            [{"de": "Stabi hinten eine Stufe weicher (R3E-Menü: Fahrwerk).",
+            [{"de": "Stabi hinten eine Stufe weicher (weniger N/mm) (R3E-Menü: Fahrwerk).",
               "en": "Soften the rear anti-roll bar one step (R3E menu: Suspension)."},
              {"de": f"Reifendruck hinten um {_kpa} kPa senken.",
               "en": f"Lower rear tyre pressure by {_kpa} kPa."}],
@@ -496,7 +496,7 @@ def rule_handling(session, ctx):
              "en": f"Clear understeer in corners (mean steering angle {mean_steer:.1f}° at >0.8 g)."},
             [{"de": "Frontflügel eine Stufe hoch (R3E-Menü: Aero).",
               "en": "Raise front wing one step (R3E menu: Aero)."},
-             {"de": "Stabi vorne eine Stufe weicher oder Federn vorne weicher (R3E-Menü: Fahrwerk).",
+             {"de": "Stabi vorne eine Stufe weicher (weniger N/mm) oder Federn vorne weicher (R3E-Menü: Fahrwerk).",
               "en": "Soften front anti-roll bar one step or front springs (R3E menu: Suspension)."},
              {"de": "Bremsbalance 1–2 % nach vorne (R3E-Menü: Bremsen).",
               "en": "Move brake balance 1–2 % forward (R3E menu: Brakes)."}],
@@ -508,7 +508,7 @@ def rule_handling(session, ctx):
              "en": f"Many steering corrections in corners ({corrections_per_min:.1f}/min) — rear tends to oversteer."},
             [{"de": "Heckflügel eine Stufe hoch (R3E-Menü: Aero).",
               "en": "Raise rear wing one step (R3E menu: Aero)."},
-             {"de": "Stabi hinten weicher oder Differential öffnen (R3E-Menü: Fahrwerk/Getriebe).",
+             {"de": "Stabi hinten weicher (weniger N/mm) oder Differential öffnen (R3E-Menü: Fahrwerk/Getriebe).",
               "en": "Soften rear anti-roll bar or open the differential (R3E menu: Suspension/Drivetrain)."}],
             data={"corrections_per_min": round(corrections_per_min, 1)}))
     return out
@@ -694,7 +694,7 @@ def rule_aero(session, ctx):
                    f"{fast_avg:.1f}° per g) — rear downforce is missing."},
             [{"de": "Heckflügel eine Stufe höher (R3E-Menü: Aero).",
               "en": "Raise rear wing one step (R3E menu: Aero)."},
-             {"de": "Stabi hinten eine Stufe weicher, falls mehr Abtrieb nicht erwünscht.",
+             {"de": "Stabi hinten eine Stufe weicher (weniger N/mm), falls mehr Abtrieb nicht erwünscht.",
               "en": "Soften rear anti-roll bar one step if more downforce is not wanted."}],
             data={"fast_steer_per_g": round(fast_avg, 1),
                   "slow_steer_per_g": round(slow_avg, 1),

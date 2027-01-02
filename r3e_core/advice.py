@@ -132,6 +132,10 @@ def _without_value(rule, severity, field, change_de, change_en):
 
 def _step_advice(rule, severity, field, delta, word_de, word_en, reason_de, reason_en, chassis):
     """Stufenfeld (Stabi/Fahrzeughöhe): Ziel = aktueller Wert ± 1 Stufe."""
+    if field.startswith("arb_"):
+        # 0.4.2.1: Stabi-Werte sind N/mm — härter = mehr N/mm (Marcel)
+        word_de = "härter (mehr N/mm)" if delta > 0 else "weicher (weniger N/mm)"
+        word_en = "stiffer (more N/mm)" if delta > 0 else "softer (less N/mm)"
     current = _num((chassis or {}).get(field))
     if current is not None:
         return _with_value(rule, severity, field, current, current + delta,
