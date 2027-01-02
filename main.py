@@ -13,13 +13,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from PySide6.QtCore import QTimer, Qt, QPointF, QRectF, QUrl, qInstallMessageHandler, QThread, Signal, QObject
+from PySide6.QtCore import QTimer, Qt, QUrl, qInstallMessageHandler, QThread, Signal, QObject
 from PySide6.QtWidgets import (
     QAbstractItemView,  # 0.2.14: EditTrigger-Enum fuer den Sitzungs-Browser
     QApplication, QFileDialog, QGroupBox, QGridLayout, QHBoxLayout, QLabel,
     QLineEdit, QMainWindow, QMessageBox, QPushButton, QTableWidget, QComboBox,
     QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget, QTabWidget, QFrame,
-    QCheckBox, QProgressDialog, QSizeGrip, QDialog, QDialogButtonBox, QScrollArea, QSlider, QMenu
+    QCheckBox, QProgressDialog, QDialog, QDialogButtonBox, QScrollArea, QSlider, QMenu
 )
 
 import ctypes
@@ -27,10 +27,8 @@ from tts import SpeechEngine  # 0.4.7.2: Offline-Sprachausgabe
 import updater  # 0.4.7.5: Update-Pruefung ueber GitHub Releases
 import ai_providers  # 0.2.1: optionale KI-Anbieter fuer den Live-Coach
 from raceroom_sm import R3EReader  # RaceRoom Shared Memory ($R3E)
-import vr_overlay  # 0.4.0.0: VR-Tafel (PBVR-Shared-Memory, siehe vr_overlay.py)
-import coach_strategy  # 0.5.10: Setup-Coach-Handoff (r3e-coach-pitstop.json)
 from corner_db import CORNER_SECTIONS  # 0.2.38: echte Kurvennamen (Basis: SealHUD, MIT)
-from PySide6.QtGui import QPainter, QPen, QColor, QBrush, QIcon, QPixmap, QDesktopServices, QShortcut, QKeySequence, QFont, QFontMetricsF, QPainterPath, QImage
+from PySide6.QtGui import QColor, QIcon, QPixmap, QDesktopServices, QShortcut, QKeySequence, QFont
 
 APP_VERSION = "0.3.0.0"
 AUTO_SWITCH_DEBOUNCE_SAMPLES = 20  # 0.5.9.24: ~2s bei 10 Hz, bevor ein Strecken-/Fahrzeugwechsel als real gilt
@@ -54,25 +52,6 @@ def install_variant() -> str:
     return "LITE"
 
 
-class KeepOpenMenu(QMenu):
-    """0.4.0.6: Menue, das bei Haken-Eintraegen (checkable) offen bleibt,
-    damit man mehrere Overlays hintereinander anwaehlen kann, ohne das
-    Menue nach jedem Klick neu oeffnen zu muessen. Nicht abhakbare
-    Eintraege (Dialoge, Untermenues, Trennlinien) verhalten sich normal
-    und schliessen das Menue wie gewohnt. Escape oder Klick daneben
-    schliesst das Menue jederzeit manuell."""
-
-    def mouseReleaseEvent(self, e):
-        try:
-            a = self.actionAt(e.position().toPoint())
-            if a is not None and a.isCheckable():
-                a.trigger()
-                e.accept()
-                return
-        except Exception:
-            pass
-        super().mouseReleaseEvent(e)
-
 def _default_data_dir():
     """Nutzerdaten (Fahrer-Profil, Reports, Configs, Logs) unter
     Dokumente\\R3E Boxengasse statt neben der EXE. Fallback: Home bzw. exports/."""
@@ -94,9 +73,6 @@ LOG_DIR = EXPORT_DIR / "logs"  # 0.4.8.8: automatische Log-Dateien
 BRAKE_MODEL_PATH = EXPORT_DIR / "brake_model.json"  # 0.4.9.2
 DAMAGE_MODEL_PATH = EXPORT_DIR / "damage_model.json"  # 0.4.9.4
 COACH_TIMING_PATH = EXPORT_DIR / "coach_timing.json"  # 0.4.9.8: Ansage-Vorlauf
-OVERLAY_SIZES_PATH = EXPORT_DIR / "overlay_sizes.json"  # 0.4.9.8: Overlay-Groessen
-BLINDSPOT_CONFIG_PATH = EXPORT_DIR / "blindspot.json"  # 0.5.9.13: Toter-Winkel (Flip)
-VR_CONFIG_PATH = EXPORT_DIR / "vr_overlay.json"  # 0.4.0.0: VR-Overlay (aktiv + Leinwand-Rahmen)
 HOTKEY_CONFIG_PATH = EXPORT_DIR / "hotkeys.json"  # 0.2.5: frei belegbare Hotkeys (Stream Deck)
 UI_LAYOUT_PATH = EXPORT_DIR / "ui_layout.json"  # 0.2.10: Einfache Ansicht vs. Experte
 ANALYSIS_CONFIG_PATH = EXPORT_DIR / "analysis_config.json"  # 0.2.31: Auswertungs-Optionen
@@ -447,20 +423,13 @@ HOTKEY_ACTIONS = [
     ("record", "Recording Start/Stop"),
     ("record_pause", "Recording Pause/Weiter"),
     ("snapshot", "Snapshot"),
-    ("overlay", "Coach-Overlay"),
     ("live_coach", "Live-Coach"),
     ("brake_coach", "Kurven-Coach"),
-    ("corner_overlay", "Kurven-Namen-Overlay"),
-    ("vr_arrange", "VR: Overlays anordnen"),
-    ("vr_recenter", "VR: Overlays zur Blickrichtung"),
 ]
 DEFAULT_HOTKEYS = {
     "auto_bestlap": "F7", "record": "F8", "snapshot": "F9",
     "record_pause": "F3",
-    "overlay": "F10", "live_coach": "F11", "brake_coach": "F12",
-    "corner_overlay": "F5",
-    "vr_arrange": "F4",
-    "vr_recenter": "F2",
+    "live_coach": "F11", "brake_coach": "F12",
 }
 HOTKEY_ACTION_KEYS = [a for a, _label in HOTKEY_ACTIONS]
 SUPPORTED_HOTKEY_KEYS = [f"F{i}" for i in range(1, 25)] + [str(d) for d in range(10)]
@@ -639,8 +608,6 @@ DARK_QSS = _build_qss("dark")
 LIGHT_QSS = _build_qss("light")
 
 
-
-
 def qt_message_filter(mode, context, message):
     """Suppress harmless Qt font warning seen on some Windows systems.
     Keeps all other Qt messages visible.
@@ -672,7 +639,6 @@ def fnum(v, default=0.0) -> float:
         return default
 
 
-
 def fmt_lap_time(seconds: float, signed: bool = False) -> str:
     """Format absolute lap/sector times as mm:ss.000, e.g. 01:54.321.
     For signed=True, keeps +/- in front of the formatted absolute value.
@@ -697,8 +663,6 @@ def fmt_lap_time(seconds: float, signed: bool = False) -> str:
     minutes = int(x // 60)
     rest = x - minutes * 60
     return f"{sign}{minutes:02d}:{rest:06.3f}"
-
-
 
 
 def parse_lap_time_to_seconds(text) -> float:
@@ -743,45 +707,6 @@ def grip_label_from_score(score: float) -> str:
 # Vom Spiel (RaceRoom) gelieferte Temperaturfenster der Reifen; 0 = unbekannt -> feste Schwellen.
 _TIRE_TEMP_WINDOW = {"cold": 0.0, "opt": 0.0, "hot": 0.0}
 
-
-def set_tire_temp_window(cold: float, opt: float, hot: float) -> None:
-    """Wird pro Live-Tick aus dem Sample gesetzt, damit alle Reifenfarben das echte Fenster des Autos nutzen."""
-    try:
-        cold, opt, hot = float(cold), float(opt), float(hot)
-    except Exception:
-        return
-    if 0.0 < cold < hot:
-        _TIRE_TEMP_WINDOW["cold"], _TIRE_TEMP_WINDOW["opt"], _TIRE_TEMP_WINDOW["hot"] = cold, opt, hot
-
-
-def temp_color_for_tire(temp_c: float) -> QColor:
-    try:
-        t = float(temp_c)
-    except Exception:
-        t = 0.0
-    if t <= 0:
-        return QColor(70, 95, 120)
-    cold, hot = _TIRE_TEMP_WINDOW["cold"], _TIRE_TEMP_WINDOW["hot"]
-    if 0.0 < cold < hot:
-        span = hot - cold
-        if t < cold - 0.25 * span:
-            return QColor(60, 160, 255)      # kalt / blau (wie RaceRoom-HUD)
-        if t < cold:
-            return QColor(90, 215, 215)      # Uebergang / tuerkis
-        if t <= hot:
-            return QColor(60, 215, 90)       # im Fenster / gruen
-        if t <= hot + 0.25 * span:
-            return QColor(255, 165, 40)      # warm / orange
-        return QColor(240, 55, 45)           # heiss / rot
-    if t < 55:
-        return QColor(60, 160, 255)      # kalt / blau
-    if t < 70:
-        return QColor(90, 215, 215)      # Übergang / türkis
-    if t <= 95:
-        return QColor(60, 215, 90)       # optimal / grün
-    if t <= 110:
-        return QColor(255, 165, 40)      # warm / orange
-    return QColor(240, 55, 45)           # heiß / rot
 
 def infer_vehicle_class(vehicle_class: str, vehicle_name: str = "", vehicle_model: str = "") -> str:
     """RaceRoom liefert die Klasse als Klartext (z. B. "GTR 3", "DTM 2023", "Group C") -
@@ -881,7 +806,7 @@ class Sample:
     last_sector2_s: float = 0.0
     best_sector1_s: float = 0.0
     best_sector2_s: float = 0.0
-    brake_fl_temp_raw: float = 0.0   # 0.4.9.0: brake_temp roh (K oder C, Erkennung im Overlay)
+    brake_fl_temp_raw: float = 0.0   # 0.4.9.0: brake_temp roh (K oder C, Erkennung im Bremsmodell)
     brake_fr_temp_raw: float = 0.0
     brake_rl_temp_raw: float = 0.0
     brake_rr_temp_raw: float = 0.0
@@ -911,13 +836,11 @@ class Sample:
     susp_travel_fr: float = 0.0
     susp_travel_rl: float = 0.0
     susp_travel_rr: float = 0.0
-    # 0.4.7.1: Roh-Fahrereingabe (unfiltered) fuer das Pedal-Input-Overlay
+    # 0.4.7.1: Roh-Fahrereingabe (unfiltered) fuer die Pedal-Input-Analyse
     input_throttle: float = 0.0
     input_brake: float = 0.0
     input_clutch: float = 0.0
     input_steering: float = 0.0  # 0.4.7.1: Roh-Lenkeingabe (-1..1) fuer Pedal-/Lenk-Trace
-    opponents: tuple = ()  # 0.4.9.9 Spotter: ((mID, x, z, in_pits), ...) Weltkoordinaten
-    opponents_behind: tuple = ()  # 0.5.1.0 Ueberholalarm: ((place, driver, vclass, dist_m), ...)
     game_phase: int = 0            # 0.5.1.0 Flaggen
     yellow_flag_state: int = 0
     player_flag: int = 0
@@ -944,8 +867,6 @@ class Sample:
     engine_torque_nm: float = 0.0      # 0.2.20: Motordrehmoment Nm
     tc_on: bool = False                # 0.2.20: Traktionskontrolle aktiv (aid_settings.tc >= 1)
     esp_on: bool = False               # 0.2.20: ESP aktiv (aid_settings.esp >= 1)
-
-
 
 
 @dataclass
@@ -1009,976 +930,12 @@ class SegmentDelta:
     hint: str
 
 
-def _load_overlay_sizes():
-    """0.4.9.8: gemerkte Overlay-Groessen (pro Klasse) laden.
-    0.4.4.2: Ist die Datei beschaedigt (z. B. Absturz/Update-Beenden mitten im
-    Schreibvorgang), wird die automatisch gepflegte Sicherungskopie
-    overlay_sizes.json.bak verwendet - Positionen/Modi gehen nicht verloren."""
-    try:
-        with open(OVERLAY_SIZES_PATH, "r", encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        pass
-    try:
-        with open(str(OVERLAY_SIZES_PATH) + ".bak", "r", encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
-
-
-_OVERLAY_SIZES = None
-
-
-def _persist_overlay_sizes():
-    """0.4.4.2: overlay_sizes.json ATOMAR schreiben (tmp + os.replace) und
-    vorher die letzte gueltige Fassung als .bak sichern. Die Datei wird sehr
-    haeufig geschrieben (Autosave alle 5 s, Umschaltungen, Groessen); ein
-    unterbrochener Schreibvorgang durch Update/Absturz/Stromausfall kann sie
-    sonst beschaedigen und alle Overlay-Positionen vernichten."""
-    global _OVERLAY_SIZES
-    if _OVERLAY_SIZES is None:
-        return
-    try:
-        EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-        try:
-            if OVERLAY_SIZES_PATH.exists():
-                import shutil
-                shutil.copy2(OVERLAY_SIZES_PATH, str(OVERLAY_SIZES_PATH) + ".bak")
-        except Exception:
-            pass
-        tmp = str(OVERLAY_SIZES_PATH) + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(_OVERLAY_SIZES, f, indent=2)
-        os.replace(tmp, OVERLAY_SIZES_PATH)
-    except Exception:
-        pass
-
-
-def _remember_overlay_size(widget):
-    global _OVERLAY_SIZES
-    # 0.4.9.8: Erst speichern, wenn die gemerkte Groesse angewendet wurde - sonst
-    # ueberschreibt das resizeEvent beim Anzeigen die Datei mit der Standardgroesse.
-    if not getattr(widget, "_size_restored", False):
-        return
-    if _OVERLAY_SIZES is None:
-        _OVERLAY_SIZES = _load_overlay_sizes()
-    try:
-        _OVERLAY_SIZES[type(widget).__name__] = [int(widget.width()), int(widget.height())]
-        # 0.2.42: Skalierung + Deckkraft pro Overlay mit merken
-        _OVERLAY_SIZES[type(widget).__name__ + ":scale"] = round(float(getattr(widget, "ov_scale", 1.0)), 3)
-        _OVERLAY_SIZES[type(widget).__name__ + ":opacity"] = round(float(getattr(widget, "ov_opacity", 1.0)), 3)
-        _persist_overlay_sizes()  # 0.4.4.2: atomar + .bak
-    except Exception:
-        pass
-
-
-def _remember_overlay_state(widget):
-    """0.2.42: Deckkraft/Skalierung sofort speichern (auch ohne resize)."""
-    global _OVERLAY_SIZES
-    try:
-        if _OVERLAY_SIZES is None:
-            _OVERLAY_SIZES = _load_overlay_sizes()
-        _OVERLAY_SIZES[type(widget).__name__ + ":scale"] = round(float(getattr(widget, "ov_scale", 1.0)), 3)
-        _OVERLAY_SIZES[type(widget).__name__ + ":opacity"] = round(float(getattr(widget, "ov_opacity", 1.0)), 3)
-        _persist_overlay_sizes()  # 0.4.4.2: atomar + .bak
-    except Exception:
-        pass
-
-
-def _save_open_overlays(widgets):
-    """0.3.1.0: Beim Schliessen der App merken, welche Overlays offen waren
-    und wo sie standen. Groesse/Skalierung/Deckkraft werden bereits laufend
-    ueber _remember_overlay_size/_remember_overlay_state gespeichert.
-    0.4.3.3: 'Nur VR'-Overlays sind am Monitor versteckt, aber trotzdem offen -
-    sie werden jetzt genauso gesichert (Marcels Meldung: Overlays nach Neustart
-    weg, obwohl der Modus VR/beides gespeichert ist)."""
-    global _OVERLAY_SIZES
-    try:
-        if _OVERLAY_SIZES is None:
-            _OVERLAY_SIZES = _load_overlay_sizes()
-        try:
-            _vronly = vr_overlay.vronly_classes(vr_overlay.load_config(VR_CONFIG_PATH))
-        except Exception:
-            _vronly = set()
-        names = []
-        for w in widgets:
-            try:
-                # 0.4.3.3: offen = am Monitor sichtbar ODER 'Nur VR'
-                # (verstecktes Fenster wird trotzdem in die VR gespiegelt).
-                # Pit-Tafel, die nur gerade automatisch versteckt wurde,
-                # bleibt ebenfalls offen.
-                _open = w.isVisible() or (
-                    type(w).__name__ in _vronly
-                    and not getattr(w, "_pit_auto_hidden", False))
-                if not _open:
-                    continue
-                names.append(type(w).__name__)
-                # 0.4.4.1: Position nur merken, wenn das Overlay seine
-                # gespeicherte Position schon wiederhergestellt hat
-                # (_pos_restored, gesetzt in _restore_overlay_size). Sonst
-                # wuerde z. B. das Sitzungs-Sichern beim App-Start die
-                # gespeicherte Position mit der Fenster-Standardposition
-                # ueberschreiben (Marcels Meldung: Positionen weg).
-                if getattr(w, "_pos_restored", False):
-                    _OVERLAY_SIZES[type(w).__name__ + ":pos"] = [int(w.x()), int(w.y())]
-            except Exception:
-                pass
-        _OVERLAY_SIZES["open"] = names
-        _persist_overlay_sizes()  # 0.4.4.2: atomar + .bak
-    except Exception:
-        pass
-
-
-def _restore_overlay_size(widget):
-    global _OVERLAY_SIZES
-    if getattr(widget, "_size_restored", False):
-        return
-    widget._size_restored = True
-    if _OVERLAY_SIZES is None:
-        _OVERLAY_SIZES = _load_overlay_sizes()
-    try:
-        wh = _OVERLAY_SIZES.get(type(widget).__name__)
-        if wh and len(wh) == 2:
-            w = max(int(wh[0]), widget.minimumWidth())
-            h = max(int(wh[1]), widget.minimumHeight())
-            widget.resize(w, h)
-        # 0.2.42: gemerkte Skalierung/Deckkraft wiederherstellen (Reihenfolge:
-        # erst Groesse, dann ov_scale - die gemerkte Groesse enthaelt bereits den Faktor)
-        try:
-            sc = _OVERLAY_SIZES.get(type(widget).__name__ + ":scale")
-            sc = max(0.5, min(2.5, float(sc))) if sc else 1.0
-        except Exception:
-            sc = 1.0
-        widget.ov_scale = sc
-        if sc != 1.0:
-            widget._ov_base_size = (max(10.0, widget.width() / sc), max(10.0, widget.height() / sc))
-        # 0.3.1.0: Deckkraft-Standard fuer neue Overlays = 0 % (komplett
-        # transparenter Hintergrund); gespeicherte Werte haben Vorrang.
-        op = _OVERLAY_SIZES.get(type(widget).__name__ + ":opacity")
-        try:
-            widget.ov_opacity = max(0.0, min(1.0, float(op))) if op is not None else 0.0
-        except Exception:
-            widget.ov_opacity = 0.0
-        # 0.3.1.0: gemerkte Fensterposition wiederherstellen (mit Plausibilitaets-
-        # Pruefung gegen den Bildschirm, damit ein Overlay nicht ausserhalb der
-        # sichtbaren Flaeche landet, wenn z. B. ein zweiter Monitor fehlt).
-        pos = _OVERLAY_SIZES.get(type(widget).__name__ + ":pos")
-        if pos and len(pos) == 2:
-            try:
-                # 0.4.4.1: Mehr-Monitor-faehig - befindet sich die gespeicherte
-                # Position auf IRGENDEINEM angeschlossenen Bildschirm, wird sie
-                # unangetastet uebernommen (vorher wurde alles auf den
-                # Hauptbildschirm gezwungen). Nur bei Positionen ausserhalb
-                # aller Bildschirme (z. B. abgezogener Zweitmonitor) wird auf
-                # den Hauptbildschirm zurueckgeklammert.
-                _x, _y = int(pos[0]), int(pos[1])
-                _ok = False
-                for _scr in QApplication.screens():
-                    _g = _scr.availableGeometry()
-                    if _g.left() <= _x and _x <= _g.right() - widget.width() \
-                       and _g.top() <= _y and _y <= _g.bottom() - 40:
-                        _ok = True
-                        break
-                if _ok:
-                    widget.move(_x, _y)
-                else:
-                    screen = QApplication.primaryScreen().availableGeometry()
-                    x = max(screen.left(), min(_x, screen.right() - widget.width()))
-                    y = max(screen.top(), min(_y, screen.bottom() - 40))
-                    widget.move(x, y)
-            except Exception:
-                pass
-        # 0.2.47: Die gemerkte Deckkraft wirkt im Hintergrund (Alpha), nicht mehr
-        # als Fenster-Deckkraft - ein setWindowOpacity entfaellt hier. Beim naechsten
-        # paintEvent fliesst ov_opacity automatisch in _bg()/_panel() ein.
-    except Exception:
-        pass
-    finally:
-        # 0.4.4.1: Signal an _save_open_overlays - das Overlay ist platziert,
-        # ab jetzt darf seine Position gesichert werden.
-        widget._pos_restored = True
-
-
-
-_FIT_CACHE = {}
-
-
-def _fit_font(text, max_w, max_h, start_pt, bold=True, family="Segoe UI", min_pt=7.0):
-    """0.2.0: groesste Schrift <= start_pt, die in max_w x max_h passt. Gecacht nach
-    (Breite, Hoehe, Start, Textlaenge), damit Overlays mit 20 Hz nicht jedes Mal suchen."""
-    key = (int(max_w), int(max_h), float(start_pt), len(text), bold, family)
-    f = _FIT_CACHE.get(key)
-    if f is not None:
-        return QFont(f)
-    f = QFont(family); f.setBold(bold)
-    pt = float(start_pt)
-    while pt > min_pt:
-        f.setPointSizeF(pt)
-        fm = QFontMetricsF(f)
-        if fm.horizontalAdvance(text) <= max_w and fm.height() <= max_h:
-            break
-        pt -= 0.5
-    f.setPointSizeF(max(min_pt, pt))
-    if len(_FIT_CACHE) > 256:
-        _FIT_CACHE.clear()
-    _FIT_CACHE[key] = QFont(f)
-    return f
-
-
-class OverlayStyleMixin:
-    """0.4.9.1: gemeinsames Erscheinungsbild aller Overlays.
-    Drei Modi: 'transparent' (durchscheinend wie bisher das Reifen-Overlay),
-    'dark' und 'light' (deckend, passend zum App-Theme). Die Fensterflagge
-    WA_TranslucentBackground bleibt immer gesetzt - deckend wird ueber den
-    Alpha-Wert gemalt, damit das Fenster nie neu erzeugt werden muss.
-    Semantische Farben (gruen/gelb/rot) bleiben in allen Modi gleich."""
-
-    def apply_overlay_style(self, mode):
-        self.overlay_style = mode if mode in ("transparent", "dark", "light") else "transparent"
-        try:
-            self._restyle()
-        except Exception:
-            pass
-        # 0.4.9.6: an Kind-Widgets weiterreichen (z.B. die Reifengrafiken)
-        try:
-            for child in self.findChildren(QWidget):
-                if child is not self and hasattr(child, "apply_overlay_style"):
-                    child.overlay_style = self.overlay_style
-                    try:
-                        child._restyle()
-                    except Exception:
-                        pass
-                    child.update()
-        except Exception:
-            pass
-        self.update()
-
-    def _restyle(self):
-        """Von QSS-basierten Overlays ueberschrieben."""
-        return None
-
-    def _st(self):
-        return getattr(self, "overlay_style", "transparent")
-
-    def _ovop(self):
-        """0.2.47/0.3.1.0: Deckkraft-Faktor NUR fuer Hintergrund-Flaechen. Die Schrift und
-        die Graphiken bleiben immer voll deckend und lesbar. Seit 0.3.1.0 gilt das
-        auch fuer das Reifen-Overlay (kein setWindowOpacity mehr), und 0.0 ist
-        erlaubt: komplett durchscheinender Hintergrund als Standard."""
-        try:
-            # 0.3.1.0: Default 0.0 (komplett transparent) fuer neue Overlays;
-            # gespeicherte Werte stellen ueber _restore_overlay_size die
-            # zuletzt gewaehlte Deckkraft wieder her.
-            return max(0.0, min(1.0, float(getattr(self, "ov_opacity", 0.0))))
-        except Exception:
-            return 1.0
-
-    def _bg(self):
-        s = self._st()
-        if s == "light":
-            return QColor(250, 250, 252, int(255 * self._ovop()))
-        if s == "dark":
-            return QColor(12, 12, 14, int(255 * self._ovop()))
-        return QColor(12, 12, 14, int(222 * self._ovop()))
-
-    def _panel(self):
-        s = self._st()
-        if s == "light":
-            return QColor(255, 255, 255, int(255 * self._ovop()))
-        if s == "dark":
-            return QColor(24, 24, 28, int(255 * self._ovop()))
-        return QColor(24, 24, 28, int(225 * self._ovop()))
-
-    def _fg(self):
-        return QColor("#16161a") if self._st() == "light" else QColor("#ffffff")
-
-    def _muted(self):
-        # 0.3.1.0: Sekundaer-Text nicht mehr grau, sondern weiss (Nutzer-Wunsch);
-        # Akzent-/Statusfarben bleiben unveraendert. Der helle Stil behaltet sein
-        # dunkles Grau, weiss waere auf weissem Grund unlesbar.
-        return QColor("#666671") if self._st() == "light" else QColor("#ffffff")
-
-    def _border(self):
-        return QColor("#d4d4da") if self._st() == "light" else QColor("#2c2c33")
-
-    def _trackcol(self):
-        return QColor(226, 226, 231) if self._st() == "light" else QColor(38, 38, 44)
-
-    def _paint_frame(self, p, w, h, accent=True):
-        """0.2.3: Rahmen im Stil des RaceRoom-HUDs: keine Kontur, kein Akzentbalken, nur eine
-        dezente dunkle Flaeche. 'transparent' (Standard) = weicher Verlauf links->rechts, damit
-        die Strecke durchscheint; 'dark'/'light' = deckend mit feiner Kontur. (accent bleibt
-        aus Kompatibilitaet in der Signatur, wird nicht mehr gezeichnet.)"""
-        p.save()
-        p.setRenderHint(QPainter.Antialiasing, True)
-        st = self._st()
-        if st == "transparent":
-            # 0.2.47: Der Deckkraft-Regler steuert jetzt den Hintergrund (Alpha
-            # der Flaeche), nicht mehr die komplette Fenster-Deckkraft. Bei
-            # niedrigem Wert bleibt der vollstaendig durchscheinende Look aus
-            # 0.2.43 erhalten, bei 100 % gibt es den gut lesbaren dunklen
-            # Hintergrund zurueck. Die Schrift bleibt in jedem Fall voll deckend.
-            p.setPen(Qt.NoPen); p.setBrush(self._bg())
-            p.drawRect(QRectF(0, 0, w, h))
-        else:
-            p.setPen(QPen(self._border(), 1)); p.setBrush(self._bg())
-            p.drawRect(QRectF(0.5, 0.5, w - 1.0, h - 1.0))
-        p.restore()
-
-    def _draw_title(self, p, rect, text):
-        """0.2.3: Titel wie im Spiel: weiss, fett, Versalien, leicht gesperrt."""
-        p.save()
-        f = QFont(); f.setPointSizeF(9.5); f.setBold(True); f.setLetterSpacing(QFont.AbsoluteSpacing, 1.2)
-        p.setFont(f); p.setPen(self._fg())
-        p.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, str(text).upper())
-        p.restore()
-
-    def _kv_row(self, p, w, y, key, val, color=None, left=10, right=12, h=16):
-        """0.2.3: Zeile wie im Boxenstopp-Menue des Spiels: Beschriftung links (Versalien, grau),
-        Wert rechts (weiss, fett)."""
-        p.save()
-        fk = QFont(); fk.setPointSizeF(8); fk.setBold(True); fk.setLetterSpacing(QFont.AbsoluteSpacing, 0.9)
-        p.setFont(fk); p.setPen(self._muted())
-        p.drawText(QRectF(left, y, w - left - right, h), Qt.AlignVCenter | Qt.AlignLeft, str(key).upper())
-        fx = QFont(); fx.setPointSizeF(10); fx.setBold(True); p.setFont(fx)
-        p.setPen(color or self._fg())
-        p.drawText(QRectF(left, y, w - left - right, h), Qt.AlignVCenter | Qt.AlignRight, str(val))
-        p.restore()
-
-    def _faint(self, alpha=50):
-        """0.4.9.6: dezente Linien - im hellen Design dunkel statt weiss."""
-        c = self._fg()
-        return QColor(c.red(), c.green(), c.blue(), alpha)
-
-    # ---- 0.2.42: Skalierung + Deckkraft fuer ALLE Overlays (Vorbild: Reifen-Overlay) ----
-    def set_ui_scale(self, scale):
-        # 0.4.2.10: Bereich erweitert 0.5..2.5 -> 0.3..3.0 (Marcels Wunsch:
-        # manche Overlays waren zu eng begrenzt, Verkleinerung bis 30 % erlaubt).
-        new = max(0.3, min(3.0, float(scale) or 1.0))
-        self.ov_scale = new
-        if not getattr(self, "_ov_base_size", None):
-            self._ov_base_size = (self.width(), self.height())
-        bw, bh = self._ov_base_size
-        self.resize(int(bw * new), int(bh * new))
-        try:
-            _remember_overlay_state(self)
-        except Exception:
-            pass
-        self.update()
-
-    def set_ui_opacity(self, op):
-        # 0.2.47: KEIN setWindowOpacity mehr - das blendete bisher Schrift und
-        # Grafik mit ab. Die Deckkraft wirkt jetzt nur noch auf den Hintergrund
-        # (siehe _bg/_panel/_paint_frame); der Inhalt bleibt voll lesbar.
-        # 0.3.1.0: 0 % ist erlaubt (komplett durchscheinender Hintergrund)
-        # und Werte liegen auf einem 5-%-Raster.
-        v = max(0.0, min(1.0, float(op)))
-        self.ov_opacity = round(v / 0.05) * 0.05
-        try:
-            _remember_overlay_state(self)
-        except Exception:
-            pass
-        self.update()
-
-    def _begin_paint(self):
-        """QPainter mit Skalierung: Der Fensterinhalt (inkl. Schrift) waechst
-        mit dem Faktor ov_scale mit, statt nur den Rahmen zu vergroessern."""
-        p = QPainter(self)
-        s = float(getattr(self, "ov_scale", 1.0) or 1.0)
-        if abs(s - 1.0) > 1e-6:
-            p.scale(s, s)
-        return p
-
-    def _lw(self):
-        return self.width() / max(0.05, float(getattr(self, "ov_scale", 1.0) or 1.0))
-
-    def _lh(self):
-        return self.height() / max(0.05, float(getattr(self, "ov_scale", 1.0) or 1.0))
-
-    def wheelEvent(self, event):
-        d = event.angleDelta().y()
-        if d == 0:
-            return
-        if event.modifiers() & Qt.AltModifier:
-            # 0.2.44/0.2.47/0.3.1.0: Alt+Mausrad regelt die Deckkraft in 5-%-Schritten
-            # (0 bis 100 %). Seit 0.2.47 steuert sie die Staerke des Hintergrunds;
-            # die Schrift bleibt immer voll deckend.
-            self.set_ui_opacity(float(getattr(self, "ov_opacity", 1.0)) + (0.05 if d > 0 else -0.05))
-        else:
-            self.set_ui_scale(float(getattr(self, "ov_scale", 1.0) or 1.0) + (0.1 if d > 0 else -0.1))
-        event.accept()
-
-    def _opacity_dialog(self):
-        """0.2.44: feiner Deckkraft-Regler (Schieberegler) mit Live-Vorschau."""
-        from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QSlider, QDialogButtonBox
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Deckkraft")
-        dlg.setModal(False)
-        lay = QVBoxLayout(dlg)
-        val = QLabel()
-        lay.addWidget(val)
-        sl = QSlider(Qt.Horizontal)
-        # 0.3.1.0: 0 bis 100 % in 5-%-Schritten (Standard: komplett transparent).
-        sl.setRange(0, 100)
-        sl.setSingleStep(5)
-        sl.setPageStep(25)
-        sl.setValue(int(round(float(getattr(self, "ov_opacity", 1.0)) * 100)))
-        def _apply(v):
-            v = int(round(v / 5.0)) * 5  # 0.3.1.0: auf 5-%-Raster rasten
-            val.setText(f"{v} %")
-            self.set_ui_opacity(float(v) / 100.0)
-        sl.valueChanged.connect(_apply)
-        _apply(sl.value())
-        lay.addWidget(sl)
-        hint = QLabel("Regelt die Staerke des Hintergrunds. Die Schrift bleibt voll lesbar.\nWirkt sofort und wird für dieses Overlay gespeichert.")
-        hint.setStyleSheet("color: #888;")
-        lay.addWidget(hint)
-        bb = QDialogButtonBox(QDialogButtonBox.Ok)
-        bb.accepted.connect(dlg.accept)
-        lay.addWidget(bb)
-        dlg.exec()
-
-    def contextMenuEvent(self, event):
-        from PySide6.QtWidgets import QMenu
-        menu = QMenu(self)
-        sm = menu.addMenu("Skalierung")
-        for label, val in [("75 %", 0.75), ("100 %", 1.0), ("125 %", 1.25), ("150 %", 1.5), ("175 %", 1.75), ("200 %", 2.0)]:
-            sm.addAction(label, lambda v=val: self.set_ui_scale(v))
-        om = menu.addMenu("Deckkraft")
-        # 0.3.1.0: Stufen 0/25/50/75/100 % plus feiner Regler im 5-%-Raster -
-        # 0 % = komplett durchscheinender Hintergrund (Standard), die Schrift
-        # bleibt in jeder Stufe voll lesbar.
-        for label, val in [("0 %", 0.0), ("25 %", 0.25), ("50 %", 0.5), ("75 %", 0.75), ("100 %", 1.0)]:
-            om.addAction(label, lambda v=val: self.set_ui_opacity(v))
-        om.addSeparator()
-        om.addAction("Regler … (Alt+Mausrad: 5-%-Schritte)", self._opacity_dialog)
-        # 0.4.2.0: Pro Overlay einstellen, WO es sichtbar ist: am Monitor,
-        # in der VR oder beides. "Nur VR" versteckt das Fenster am Monitor -
-        # gespiegelt wird es trotzdem (grab rendert versteckte Fenster).
-        vm = menu.addMenu("Anzeige (Monitor/VR)")
-        try:
-            _cfg_vr = vr_overlay.load_config(VR_CONFIG_PATH)
-        except Exception:
-            _cfg_vr = {}
-        _cls = type(self).__name__
-        _mode = vr_overlay.mode_of(_cfg_vr, _cls)
-        def _set_mode(m, _cls2=_cls, _w=self):
-            try:
-                cfg = vr_overlay.load_config(VR_CONFIG_PATH)
-                hd = set(x for x in (cfg.get("vr_hidden", []) or []) if isinstance(x, str))
-                vo = set(x for x in (cfg.get("vr_vronly", []) or []) if isinstance(x, str))
-                hd.discard(_cls2)
-                vo.discard(_cls2)
-                if m == "monitor":
-                    hd.add(_cls2)
-                elif m == "vr":
-                    vo.add(_cls2)
-                vr_overlay.save_config(VR_CONFIG_PATH,
-                                        {"vr_hidden": sorted(hd), "vr_vronly": sorted(vo)})
-            except Exception:
-                pass
-            try:
-                if m == "vr":
-                    _w.hide()
-                elif not _w.isVisible():
-                    _w.show()
-            except Exception:
-                pass
-        for _lbl, _m in (("Beide (Monitor + VR)", "both"),
-                         ("Nur Monitor", "monitor"),
-                         ("Nur VR (Monitor aus)", "vr")):
-            _a = vm.addAction(_lbl)
-            _a.setCheckable(True)
-            _a.setChecked(_mode == _m)
-            _a.triggered.connect(lambda _=False, _m2=_m: _set_mode(_m2))
-        menu.exec(event.globalPos())
-
-    # ---- 0.4.9.8: Groesse per Ziehen veraendern -------------------------
-    def _ensure_grip(self):
-        """Griff unten rechts. QSizeGrip kann auch rahmenlose Fenster skalieren."""
-        if getattr(self, "_size_grip", None) is not None:
-            return
-        try:
-            g = QSizeGrip(self)
-            g.setFixedSize(18, 18)
-            g.setToolTip("Ziehen: Gr\u00f6\u00dfe \u00e4ndern")
-            g.setStyleSheet("background: transparent;")
-            self._size_grip = g
-            g.show(); g.raise_()
-        except Exception:
-            self._size_grip = None
-
-    def _place_grip(self):
-        g = getattr(self, "_size_grip", None)
-        if g is not None:
-            g.move(self.width() - g.width() - 2, self.height() - g.height() - 2)
-            g.raise_()
-
-    def showEvent(self, ev):
-        self._ensure_grip()
-        # 0.4.9.8: Groesse erst nach dem Show-Durchlauf setzen - Qt legt die
-        # Fenstergeometrie sonst danach fest und ueberschreibt das resize().
-        QTimer.singleShot(0, lambda: (_restore_overlay_size(self), self._place_grip()))
-        self._place_grip()
-        try:
-            super().showEvent(ev)
-        except Exception:
-            pass
-
-    def resizeEvent(self, ev):
-        self._place_grip()
-        _remember_overlay_size(self)
-        try:
-            super().resizeEvent(ev)
-        except Exception:
-            pass
-
-    def _drag_start(self, ev):
-        if ev.button() == Qt.LeftButton:
-            self._drag = ev.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            ev.accept()
-
-    def _drag_move(self, ev):
-        if getattr(self, "_drag", None) is not None and (ev.buttons() & Qt.LeftButton):
-            self.move(ev.globalPosition().toPoint() - self._drag)
-            ev.accept()
-
-
-class PitOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.4.9.1: Boxenstopp-Status. Oeffnet automatisch beim Einfahren in die
-    Boxengasse und schliesst sich beim Verlassen wieder (nur wenn es automatisch
-    geoeffnet wurde - manuell geoeffnet bleibt es stehen)."""
-
-    STATES = {0: ("keine Anforderung", "#8a97a8"), 1: ("Stopp angefordert", "#e3b341"),
-              2: ("Einfahrt Boxengasse", "#58a6ff"), 3: ("steht in der Box", "#3fb950"),
-              4: ("Ausfahrt Boxengasse", "#58a6ff")}
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Pit Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(250, 182)
-        self.setMinimumSize(200, 160)
-        self.auto_opened = False
-        self._d = None
-        self._drag = None
-
-    def update_from_main(self, main):
-        self._d = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        self.update()
-
-    def mousePressEvent(self, ev): self._drag_start(ev)
-    def mouseMoveEvent(self, ev): self._drag_move(ev)
-    def mouseReleaseEvent(self, ev): self._drag = None
-
-    def paintEvent(self, _):
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        f = QFont(); f.setPointSize(9); f.setBold(True); p.setFont(f)
-        self._draw_title(p, QRectF(10, 6, w - 20, 16), "BOXENSTOPP")
-        s = self._d
-        if s is None:
-            p.setPen(self._muted()); p.drawText(QRectF(0, h / 2 - 10, w, 20), Qt.AlignCenter, "warte auf Telemetrie")
-            p.end(); return
-        state = int(getattr(s, "pit_state", 0) or 0)
-        label, col = self.STATES.get(state, ("unbekannt", "#8a97a8"))
-        in_pits = bool(getattr(s, "in_pits", False))
-        limiter = bool(getattr(s, "speed_limiter", False))
-        fv = QFont(); fv.setPointSize(14); fv.setBold(True); p.setFont(fv); p.setPen(QColor(col))
-        p.drawText(QRectF(10, 24, w - 20, 24), Qt.AlignLeft, label)
-
-        def row(y, key, val, color=None):
-            self._kv_row(p, w, y, key, val, color)
-
-        row(54, "in der Boxengasse", "ja" if in_pits else "nein",
-            QColor("#3fb950") if in_pits else self._fg())
-        row(74, "Begrenzer", "AN" if limiter else "AUS",
-            QColor("#3fb950") if limiter else (QColor("#f85149") if in_pits else self._muted()))
-        row(94, "Tempo", f"{float(getattr(s, 'speed_kmh', 0.0) or 0.0):.0f} km/h")
-        row(114, "Stopps bisher", str(int(getattr(s, "num_pitstops", 0) or 0)))
-        tot = float(getattr(s, "pit_total_s", -1.0))
-        ela = float(getattr(s, "pit_elapsed_s", -1.0))
-        if state == 3 and tot > 0.0 and ela >= 0.0:
-            row(134, "Standzeit", f"{ela:.0f} / {tot:.0f} s", QColor("#3fb950"))
-        else:
-            row(134, "Sprit", f"{float(getattr(s, 'fuel_l', 0.0) or 0.0):.1f} l")
-        win = int(getattr(s, "pit_window_status", -1))
-        win_txt = {0: "aus", 1: "geschlossen", 2: "OFFEN", 3: "Stopp l\u00e4uft", 4: "erledigt"}.get(win)
-        if win_txt:
-            row(154, "Stoppfenster", win_txt, QColor("#3fb950") if win == 2 else None)
-        p.end()
-
-
-class CoachStrategyWindow(OverlayStyleMixin, QWidget):
-    """0.5.10: Strategie-Empfehlung des R3E Setup-Coach. Pollt die
-    r3e-coach-pitstop.json (Coach ab 1.0.0.1, 1-Hz-Handoff neben der
-    Coach-Config) und zeigt Tankmenge, Reifenempfehlung, Verschleiss und
-    Gruende. Wie jedes Overlay wird die Tafel vom VR-Spiegel mit in die
-    VR genommen (Marcels VR-Cockpit hat keinen Monitor-Blick aufs
-    Coach-Fenster). 0.5.11.2: Bei ECHEM Stopp in der Box (steht in der Box
-    oder < 5 km/h in der Boxengasse) spricht PitBoss EINMAL pro Boxenbesuch
-    "Boxenstopp" plus die Coach-Hinweise (z. B. "Motor ausschalten") - auch
-    ohne Coach-Empfehlung kommt dann der Motor-Hinweis (Marcels Wunsch
-    19.12.). Boxenerkennung wie beim Pit-Overlay: in_pits ODER pit_state
-    2/3 (0.5.11.1 hatte nur in_pits abgefragt - das Flag ist bei R3E
-    unzuverlaessig, deshalb blieb die Ansage stumm)."""
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Setup-Coach Strategie")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.resize(296, 236)
-        self.setMinimumSize(250, 190)
-        self._s = None
-        self._last_poll = 0.0
-        self._last_good = 0.0
-        self._announced_pit = False  # 0.5.11.1: TTS nur einmal pro Boxenbesuch
-        self._d = None
-        self._drag = None
-        self.handoff = coach_strategy.CoachHandoff()
-
-    def _pit_sample(self, main):
-        """0.5.11.2: Aktuelles Telemetrie-Sample fuer die Box-Erkennung."""
-        try:
-            return getattr(main, "last_live_sample", None) or (
-                main.samples[-1] if getattr(main, "samples", None) else None)
-        except Exception:
-            return None
-
-    def update_from_main(self, main):
-        # Poll max. 2 Hz - der Coach schreibt ohnehin nur 1 Hz.
-        now = time.time()
-        s = self._pit_sample(main)
-        # 0.5.11.2: gleiche Breite wie die Pit-Overlay-Erkennung (Zeile ~8211):
-        # in_pits allein ist unzuverlaessig, pit_state 2=Einfahrt, 3=steht in der Box.
-        in_pit = bool(getattr(s, "in_pits", False)) or int(getattr(s, "pit_state", 0) or 0) in (2, 3)
-        stopped = in_pit and (int(getattr(s, "pit_state", 0) or 0) == 3
-                              or float(getattr(s, "speed_kmh", 0.0) or 0.0) < 5.0)
-        if not in_pit:
-            self._announced_pit = False  # neuer Boxenbesuch -> neue Ansage moeglich
-        if now - self._last_poll >= 0.5 or self._s is None:
-            self._last_poll = now
-            d = self.handoff.poll(now=now)
-            if d is not None:
-                self._s = self.handoff.summary(d)
-                self._last_good = now
-                self._d = d
-            elif now - self._last_good > coach_strategy.DEFAULT_MAX_AGE_S:
-                self._s = None  # Coach weg/aus: Tafel wieder auf "warte"
-                self._d = None
-            # sonst: kurzer Aussetzer - letztes Bild stehen lassen
-        if stopped:  # 0.5.11.2: Ansage erst beim ECHTEN Stopp (nicht Drive-Through)
-            self._maybe_announce(main)
-        self.update()
-
-    def _maybe_announce(self, main):
-        try:
-            if getattr(self, "_announced_pit", False):
-                return
-            tts = getattr(main, "tts", None)
-            if tts is None or not tts.is_available() or not getattr(tts, "auto_read", True):
-                return
-            # Coach-Hinweise, falls vorhanden (z. B. ["Motor ausschalten"]);
-            # ohne Coach-Empfehlung trotzdem sinnvoll: Motor-Hinweis beim Stop.
-            msgs = []
-            d = getattr(self, "_d", None)
-            if d is not None:
-                msgs = self.handoff.pending_announcements(d)
-            text = "Boxenstopp: " + (", ".join(msgs) if msgs else "Motor ausschalten")
-            self._announced_pit = True
-            tts.speak(text, interrupt=False)
-        except Exception:
-            pass
-
-    def mousePressEvent(self, ev): self._drag_start(ev)
-    def mouseMoveEvent(self, ev): self._drag_move(ev)
-    def mouseReleaseEvent(self, ev): self._drag = None
-
-    def paintEvent(self, _):
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        f = QFont(); f.setPointSize(9); f.setBold(True); p.setFont(f)
-        self._draw_title(p, QRectF(10, 6, w - 20, 16), "SETUP-COACH")
-        s = self._s
-        if s is None:
-            p.setPen(self._muted()); p.drawText(QRectF(0, h / 2 - 10, w, 20), Qt.AlignCenter,
-                                                "warte auf Setup-Coach")
-            p.end(); return
-        if s.get("headline"):
-            fh = QFont(); fh.setPointSize(9); fh.setBold(True); p.setFont(fh)
-            p.setPen(self._muted())
-            p.drawText(QRectF(10, 24, w - 20, 16), Qt.AlignLeft, s["headline"])
-        y = 46
-        for label, val, color in s.get("rows", []):
-            if y > h - 58:
-                break
-            self._kv_row(p, w, y, label, val, QColor(color) if color else None)
-            y += 20
-        fy = QFont(); fy.setPointSizeF(7.5); fy.setBold(False); p.setFont(fy)
-        p.setPen(self._muted())
-        for r in s.get("reasons", []):
-            if y > h - 30:
-                break
-            fm = QFontMetricsF(fy)
-            txt = fm.elidedText(r, Qt.ElideRight, w - 24)
-            p.drawText(QRectF(12, y, w - 24, 14), Qt.AlignVCenter | Qt.AlignLeft, txt)
-            y += 15
-        p.end()
-
-
-class DeltaOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.4.9.1: Abstand nach vorn und hinten in Sekunden, dazu die daraus
-    geschaetzte Distanz in Metern (Zeit x eigenes Tempo), plus Rueckstand auf
-    den Fuehrenden. Runden-Rueckstaende werden getrennt ausgewiesen."""
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Delta Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(268, 150)
-        self.setMinimumSize(240, 126)
-        self._d = None
-        self._drag = None
-
-    def update_from_main(self, main):
-        self._d = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        self.update()
-
-    def mousePressEvent(self, ev): self._drag_start(ev)
-    def mouseMoveEvent(self, ev): self._drag_move(ev)
-    def mouseReleaseEvent(self, ev): self._drag = None
-
-    def paintEvent(self, _):
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        f = QFont(); f.setPointSize(9); f.setBold(True); p.setFont(f)
-        self._draw_title(p, QRectF(12, 6, w - 20, 16), "ABSTAND & DISTANZ")
-        s = self._d
-        if s is None:
-            p.setPen(self._muted()); p.drawText(QRectF(0, h / 2 - 10, w, 20), Qt.AlignCenter, "warte auf Telemetrie")
-            p.end(); return
-        spd = float(getattr(s, "speed_kmh", 0.0) or 0.0) / 3.6
-        place = int(getattr(s, "place", 0) or 0)
-        fv = QFont(); fv.setPointSize(13); fv.setBold(True); p.setFont(fv); p.setPen(self._fg())
-        p.drawText(QRectF(10, 24, w - 20, 20), Qt.AlignLeft, f"P {place}" if place else "P \u2014")
-
-        def gap_row(y, key, gap_s, laps, color):
-            fl = QFont(); fl.setPointSizeF(8); fl.setBold(True); fl.setLetterSpacing(QFont.AbsoluteSpacing, 0.9)
-            p.setFont(fl); p.setPen(self._muted())
-            p.drawText(QRectF(12, y, 114, 18), Qt.AlignVCenter | Qt.AlignLeft, key.upper())
-            fx = QFont(); fx.setPointSize(12); fx.setBold(True); p.setFont(fx); p.setPen(color)
-            if laps and laps > 0:
-                txt = f"+{laps} Rd"
-            elif gap_s and gap_s > 0.001:
-                txt = f"{gap_s:.2f} s"
-            else:
-                txt = "\u2014"
-            p.drawText(QRectF(128, y, 66, 18), Qt.AlignVCenter | Qt.AlignLeft, txt)
-            fm = QFont(); fm.setPointSize(9); p.setFont(fm); p.setPen(self._muted())
-            dist = (gap_s * spd) if (gap_s and gap_s > 0.001 and not laps) else 0.0
-            p.drawText(QRectF(196, y, w - 204, 18), Qt.AlignVCenter | Qt.AlignLeft,
-                       f"{dist:.0f} m" if dist > 0.5 else "")
-
-        gap_ahead = float(getattr(s, "gap_ahead_s", 0.0) or 0.0)
-        gap_behind = float(getattr(s, "gap_behind_s", 0.0) or 0.0)
-        gap_leader = float(getattr(s, "gap_leader_s", 0.0) or 0.0)
-        gap_row(50, "nach vorn", gap_ahead, int(getattr(s, "laps_behind_next", 0) or 0), QColor("#f85149"))
-        gap_row(76, "nach hinten", gap_behind, 0, QColor("#3fb950"))
-        gap_row(102, "auf F\u00fchrenden", gap_leader, int(getattr(s, "laps_behind_leader", 0) or 0), QColor("#58a6ff"))
-        fn = QFont(); fn.setPointSize(7); p.setFont(fn); p.setPen(self._muted())
-        p.drawText(QRectF(0, h - 16, w, 12), Qt.AlignCenter, "Distanz = Abstand x eigenes Tempo")
-        p.end()
-
-
-class GapLineOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.3.1.1: Abstand nach vorn/hinten in EINER Zeile im Format
-    'V -1,234  <->  H +0,567'. Label vor dem Wert (Nutzer-Wunsch), vorn rot,
-    hinten gruen, Werte in Sekunden mit deutschem Komma und drei
-    Nachkommastellen. Fehlt ein Gegner (vorn oder hinten), steht ein Strich.
-    Deckkraft/Skalierung/Position und Sitzungs-Speicherung wie bei allen
-    Overlays."""
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Abstand einzeilig Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.resize(300, 44)
-        self.setMinimumSize(240, 36)
-        self._d = None
-        self._drag = None
-
-    def update_from_main(self, main):
-        self._d = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        self.update()
-
-    def mousePressEvent(self, ev): self._drag_start(ev)
-    def mouseMoveEvent(self, ev): self._drag_move(ev)
-    def mouseReleaseEvent(self, ev): self._drag = None
-
-    def paintEvent(self, _):
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        f = QFont(); f.setPointSizeF(max(8.0, h * 0.40)); f.setBold(True); p.setFont(f)
-        s = self._d
-        if s is None:
-            p.setPen(self._muted())
-            p.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, "warte auf Telemetrie")
-            p.end(); return
-
-        def _fmt(v, sign):
-            # 0.3.1.1: deutsches Komma, drei Nachkommastellen; ohne Gegner Strich.
-            if v is None or v <= 0.001:
-                return "\u2014,\u2014\u2014\u2014"
-            return f"{sign}{abs(float(v)):.3f}".replace(".", ",")
-
-        ahead = float(getattr(s, "gap_ahead_s", 0.0) or 0.0)
-        behind = float(getattr(s, "gap_behind_s", 0.0) or 0.0)
-        light = self._st() == "light"
-        col_ahead = QColor("#c62828") if light else QColor("#f85149")
-        col_behind = QColor("#1a7f37") if light else QColor("#3fb950")
-
-        def _txt(rect, flags, text, color, font):
-            # 0.3.1.3: dunkler Schatten hinter der farbigen Schrift - das gruen
-            # des H war auf gruenem Streckenhintergrund unsichtbar (Nutzer-Report).
-            p.setFont(font)
-            p.setPen(QColor(0, 0, 0, 200))
-            p.drawText(rect.translated(1.5, 1.5), flags, text)
-            p.setPen(color)
-            p.drawText(rect, flags, text)
-
-        # 0.3.1.4: Feste Zonen, nichts ueberlappt mehr (Nutzer-Report): links
-        # der V-Wert, in der Mitte der Pfeil, rechts der H-Wert. Jeder Text
-        # wird per _fit_font so gross wie moeglich INNERHALB seiner Zone
-        # gesetzt - der grosse Pfeil steht strikt zwischen den Werten.
-        v_txt = "V  " + _fmt(ahead, "-")
-        h_txt = "H  " + _fmt(behind, "+")
-        zone = max(50.0, w * 0.42)   # Breite je Wertzone (links/rechts)
-        mid = max(18.0, w * 0.16)    # Breite der Pfeilzone in der Mitte
-        zw = zone - 10
-        f_v = _fit_font(v_txt, zw, h, 16.0)
-        f_h = _fit_font(h_txt, zw, h, 16.0)
-        f_a = _fit_font("\u2194", mid, h * 1.15, 30.0)
-        _txt(QRectF(8, 0, zw, h), Qt.AlignVCenter | Qt.AlignLeft, v_txt, col_ahead, f_v)
-        _txt(QRectF(w - 8 - zw, 0, zw, h), Qt.AlignVCenter | Qt.AlignRight, h_txt, col_behind, f_h)
-        _txt(QRectF((w - mid) / 2.0, 0, mid, h), Qt.AlignCenter, "\u2194",
-             QColor("#16161a") if light else QColor("#ffffff"), f_a)
-        p.end()
-
-
-class OvertakeOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.5.1.0: Ueberholalarm (Bild 5). Listet Fahrzeuge, die auf der Strecke
-    hinter mir sind, mit Zeitabstand (= Streckenabstand / eigenes Tempo) bis sie
-    mich erreichen. Position, Klasse (farbig), Fahrername. Rot < 1 s, orange
-    < 2 s, Pfeil = kommt naeher. Hersteller-Logos liefert das SharedMemory nicht."""
-
-    CLASS_COLORS = [
-        ("GROUP C", QColor("#ff3b30")), ("GTR 1", QColor("#ff3b30")), ("P1", QColor("#ff3b30")), ("HYPER", QColor("#ff3b30")),
-        ("P2", QColor("#ffd400")), ("LMP", QColor("#ffd400")),
-        ("GTR 2", QColor("#ff375f")), ("GTE", QColor("#ff375f")), ("GT2", QColor("#ff375f")),
-        ("GTR 3", QColor("#ff9f0a")), ("GT3", QColor("#ff9f0a")),
-        ("GTR 4", QColor("#33d1e0")), ("GT4", QColor("#33d1e0")),
-        ("DTM", QColor("#58a6ff")), ("WTC", QColor("#3fb950")), ("TOURING", QColor("#3fb950")),
-        ("CUP", QColor("#bf5af2")), ("GT", QColor("#ff9f0a")),
-    ]
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Ueberholalarm")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(300, 176)
-        self.setMinimumSize(220, 80)
-        self._rows = []
-        self._prev = {}
-        self._drag = None
-
-    def _class_color(self, vclass):
-        u = (vclass or "").upper()
-        for key, col in self.CLASS_COLORS:
-            if key in u:
-                return col
-        return QColor("#8a97a8")
-
-    def update_from_main(self, main):
-        s = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        rows = []
-        if s is not None:
-            spd = float(getattr(s, "speed_kmh", 0.0) or 0.0) / 3.6
-            if spd > 3.0:
-                cur = {}
-                for e in getattr(s, "opponents_behind", ()):
-                    try:
-                        place, driver, vclass, dist = int(e[0]), str(e[1]), str(e[2]), float(e[3])
-                    except Exception:
-                        continue
-                    gap = dist / spd
-                    prev = self._prev.get(driver)
-                    closing = prev is not None and gap < prev - 0.02
-                    cur[driver] = gap
-                    rows.append((place, driver, vclass, gap, closing))
-                self._prev = cur
-        rows.sort(key=lambda r: r[3])
-        self._rows = rows[:5]
-        self.update()
-
-    def mousePressEvent(self, ev): self._drag_start(ev)
-    def mouseMoveEvent(self, ev): self._drag_move(ev)
-    def mouseReleaseEvent(self, ev): self._drag = None
-
-    def paintEvent(self, _):
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        self._draw_title(p, QRectF(10, 6, w - 20, 16), "\u00dcBERHOLALARM")
-        rows = self._rows
-        if not rows:
-            p.setPen(self._muted()); p.setFont(QFont("Segoe UI", 9))
-            p.drawText(QRectF(0, h / 2 - 10, w, 20), Qt.AlignCenter, "frei hinten")
-            p.end(); return
-        y = 26.0
-        rh = min(30.0, (h - 30) / max(len(rows), 1))
-        for place, driver, vclass, gap, closing in rows:
-            ccol = self._class_color(vclass)
-            p.setPen(Qt.NoPen); p.setBrush(self._panel())
-            p.drawRoundedRect(QRectF(8, y, w - 16, rh - 4), 6, 6)
-            p.setBrush(ccol); p.drawRoundedRect(QRectF(12, y + 3, 34, rh - 10), 4, 4)
-            p.setFont(QFont("Segoe UI", 9, QFont.Bold)); p.setPen(QColor("#0d1117"))
-            p.drawText(QRectF(12, y + 3, 34, rh - 10), Qt.AlignCenter, str(place) if place else "\u2014")
-            p.setFont(QFont("Segoe UI", 9, QFont.DemiBold)); p.setPen(self._fg())
-            short = (vclass or "").upper()[:5]
-            p.drawText(QRectF(52, y, w - 130, rh - 4), Qt.AlignVCenter | Qt.AlignLeft, f"{short}  {driver}")
-            gcol = QColor("#f85149") if gap < 1.0 else (QColor("#ff9f0a") if gap < 2.0 else self._muted())
-            p.setFont(QFont("Segoe UI", 11, QFont.Bold)); p.setPen(gcol)
-            arrow = " \u25b2" if closing else ""
-            p.drawText(QRectF(w - 78, y, 66, rh - 4), Qt.AlignVCenter | Qt.AlignRight, f"+{gap:.1f}{arrow}")
-            y += rh
-        p.end()
-
-
 class DamageModel:
     """RaceRoom: Fahrzeugschaeden aus dem Shared-Memory-Block ``car_damage`` (Aerodynamik,
     Aufhaengung, Motor, Getriebe). Der Adapter (raceroom_sm.py) liefert sie bereits als
     Schaden in Prozent (0 = unbeschaedigt, -1 = nicht verfuegbar); dazu kommen Reifen-Flatspots.
 
-    Die Warn-/Schwerschwellen sind Kalibrierwerte in damage_model.json - das Overlay zeigt
+    Die Warn-/Schwerschwellen sind Kalibrierwerte in damage_model.json - die Anzeige zeigt
     die Rohwerte an, damit sie anhand echter Faelle nachgezogen werden koennen."""
 
     PARTS = (("aero", "Aerodynamik"), ("suspension", "Aufh\u00e4ngung"),
@@ -2086,93 +1043,8 @@ class DamageModel:
             for k, _l in self.PARTS)
 
 
-class DamageOverlayWindow(OverlayStyleMixin, QWidget):
-    """Fahrzeugschaeden ueber das DamageModel (RaceRoom car_damage). Doppelklick setzt nach
-    einer Reparatur zurueck. Unten stehen die Rohwerte aller Teile."""
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Schaden Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(258, 212)
-        self.setMinimumSize(220, 186)
-        self._d = None
-        self._m = None
-        self._drag = None
-
-    def update_from_main(self, main):
-        self._d = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        self._m = getattr(main, "damage_model", None)
-        self.update()
-
-    def mousePressEvent(self, ev): self._drag_start(ev)
-    def mouseMoveEvent(self, ev): self._drag_move(ev)
-    def mouseReleaseEvent(self, ev): self._drag = None
-
-    def mouseDoubleClickEvent(self, ev):   # nach Reparatur zuruecksetzen
-        if self._m is not None:
-            self._m.reset()
-        self.update()
-
-    def paintEvent(self, _):
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        f = QFont(); f.setPointSize(9); f.setBold(True); p.setFont(f)
-        self._draw_title(p, QRectF(10, 6, w - 20, 16), "SCHADEN")
-        s = self._d
-        if s is None:
-            p.setPen(self._muted()); p.drawText(QRectF(0, h / 2 - 10, w, 20), Qt.AlignCenter, "warte auf Telemetrie")
-            p.end(); return
-        m = self._m
-        if m is None:
-            p.setPen(self._muted())
-            p.drawText(QRectF(0, h / 2 - 10, w, 20), Qt.AlignCenter, "Schadensmodell nicht aktiv")
-            p.end(); return
-        pct = m.index_pct()
-        warn, severe = float(m.cfg["warn_pct"]), float(m.cfg["severe_pct"])
-
-        def lvl_col(v):
-            if v is None:
-                return self._muted()
-            return QColor("#f85149") if v >= severe else QColor("#e3b341") if v >= warn else QColor("#3fb950")
-
-        col = QColor("#f85149") if m.severe() else QColor("#e3b341") if m.any_damage() else QColor("#3fb950")
-        fv = QFont(); fv.setPointSize(22); fv.setBold(True); p.setFont(fv); p.setPen(col)
-        p.drawText(QRectF(10, 22, w - 20, 30), Qt.AlignLeft, f"{pct:.0f} %")
-        fs = QFont(); fs.setPointSize(9); p.setFont(fs); p.setPen(self._muted())
-        p.drawText(QRectF(10, 30, w - 20, 22), Qt.AlignRight, "schlimmster Teilschaden")
-        bx, by, bw, bh = 10, 56, w - 20, 9
-        p.setPen(Qt.NoPen); p.setBrush(QColor(31, 39, 52) if self._st() != "light" else QColor(226, 231, 238))
-        p.drawRoundedRect(QRectF(bx, by, bw, bh), 4, 4)
-        p.setBrush(col); p.drawRoundedRect(QRectF(bx, by, max(bw * min(pct / 100.0, 1.0), 3), bh), 4, 4)
-
-        def row(y, key, val, color=None):
-            self._kv_row(p, w, y, key, val, color)
-
-        y = 72
-        for key, label in m.PARTS:
-            v = m.cur.get(key)
-            row(y, label, "\u2014" if v is None else f"{v:.0f} %", lvl_col(v))
-            y += 18
-        names = ["VL", "VR", "HL", "HR"]
-        bad = [names[i] for i in range(4) if m.flats[i]]
-        row(y, "Reifen", (", ".join(bad) + " Bremsplatte") if bad else "in Ordnung",
-            QColor("#f85149") if bad else QColor("#3fb950"))
-        hint, kind = m.repair_hint()
-        hc = {"bad": QColor("#f85149"), "warn": QColor("#e3b341"), "good": QColor("#3fb950")}.get(kind, self._fg())
-        fh = QFont(); fh.setPointSize(9); fh.setBold(True); p.setFont(fh)
-        p.setPen(hc); p.drawText(QRectF(10, h - 32, w - 20, 16), Qt.AlignLeft, hint)
-        fdg = QFont(); fdg.setPointSize(7); p.setFont(fdg); p.setPen(self._muted())
-        p.drawText(QRectF(10, h - 15, w - 20, 12), Qt.AlignLeft, "Quelle: RaceRoom \u00b7 " + m.diagnostics())
-        p.end()
-
-
 # ---------------------------------------------------------------------------
-# 0.2.37: Kurvennamen-Overlay. RaceRoom liefert keine Kurvennamen ueber das
+# 0.2.37: Kurvennamen fuer Coach und Reports. RaceRoom liefert keine Kurvennamen ueber das
 # Shared Memory, deshalb erkennt PitBoss die Kurven selbst aus einer gefahrenen
 # Runde (heading_deg pro Streckenmeter) und nummeriert sie in Fahrtrichtung
 # (K1, K2, ...). Eigene Namen pro Strecke landen in corner_names.json und sind
@@ -2270,449 +1142,6 @@ def detect_corners_from_rows(rows, min_total_deg=25.0, bin_m=10.0, diff_span_bin
     return corners
 
 
-class CornerNameOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.2.37: kleines Overlay mit der naechsten Kurve: Name, Richtungspfeil
-    und Distanz in Metern. Basis: automatisch erkannte Kurven der Strecke
-    plus eigene Namen aus corner_names.json ('Kurven benennen ...')."""
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(250, 96)
-        self._track = ""
-        self._name = "-"
-        self._dir = ""
-        self._dist_m = None
-        self._drag = None
-
-    def set_info(self, track, name, dir_, dist_m):
-        self._track = track or ""
-        self._name = name or "-"
-        self._dir = dir_ or ""
-        self._dist_m = dist_m
-        self.update()
-
-    def mousePressEvent(self, e):
-        try:
-            gp = e.globalPosition().toPoint()
-            self._drag = (gp, self.pos())
-        except Exception:
-            self._drag = None
-
-    def mouseMoveEvent(self, e):
-        if self._drag:
-            gp = e.globalPosition().toPoint()
-            self.move(self._drag[1].x() + gp.x() - self._drag[0].x(),
-                      self._drag[1].y() + gp.y() - self._drag[0].y())
-
-    def mouseReleaseEvent(self, e):
-        self._drag = None
-
-    def paintEvent(self, ev):
-        p = self._begin_paint()
-        self._paint_frame(p, self._lw(), self._lh())
-        p.setRenderHint(QPainter.Antialiasing, True)
-        p.setPen(QPen(self._muted()))
-        f = QFont()
-        f.setPointSize(8)
-        f.setBold(True)
-        p.setFont(f)
-        head = "NAECHSTE KURVE" + ((" - " + self._track) if self._track else "")
-        p.drawText(QRectF(12, 8, self._lw() - 24, 16), Qt.AlignLeft, head)
-        fg = self._fg()
-        f2 = QFont()
-        f2.setPointSize(15 if len(self._name) <= 14 else 11)
-        f2.setBold(True)
-        p.setFont(f2)
-        p.setPen(QPen(fg))
-        arrow = "L" if self._dir == "L" else ("R" if self._dir == "R" else "")
-        label = ((arrow + "  ") if arrow else "") + self._name
-        p.drawText(QRectF(12, 26, self._lw() - 24, 34), Qt.AlignLeft, label)
-        f3 = QFont()
-        f3.setPointSize(10)
-        p.setFont(f3)
-        if self._dist_m is None:
-            p.setPen(QPen(self._muted()))
-            p.drawText(QRectF(12, 60, self._lw() - 24, 22), Qt.AlignLeft,
-                       "keine Kurvendaten - erst eine Runde fahren")
-        else:
-            p.setPen(QPen(QColor("#e8212b")))
-            p.drawText(QRectF(12, 60, self._lw() - 24, 22), Qt.AlignLeft,
-                       "in " + str(int(round(self._dist_m))) + " m")
-        p.end()
-
-class OverlayWindow(OverlayStyleMixin, QWidget):
-    """Schlankes Always-on-top Monitor/Coach-Overlay im HUD-Stil.
-    Kein VR-Overlay und kein Click-through: stabil und verschiebbar.
-    """
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Coach Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setWindowOpacity(1.0)
-        self.resize(330, 118)
-        self.setMinimumSize(300, 108)
-        self._drag_pos = None
-        self._flatspot_hold = {"VL": 0, "VR": 0, "HL": 0, "HR": 0}
-        self._flatspot_text = {"VL": "OK", "VR": "OK", "HL": "OK", "HR": "OK"}
-        self.setStyleSheet("""
-            QWidget { background:transparent; color:#ffffff; font-size:12px; }
-            QLabel { color:#ffffff; background:transparent; }
-            QFrame { background:transparent; border:0px; }
-        """)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(10, 8, 10, 8)
-        root.setSpacing(2)
-
-        header = QHBoxLayout()
-        title = QLabel("COACH")
-        title.setObjectName("ovlTitle")  # 0.4.9.7: Farbe kommt aus _restyle
-        self.compact_status = QLabel("LIVE")
-        self.compact_status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.compact_status.setStyleSheet("font-size:12px;font-weight:bold;color:#3fb950;background:transparent;")
-        header.addWidget(title)
-        header.addStretch(1)
-        header.addWidget(self.compact_status)
-        root.addLayout(header)
-
-        grid = QGridLayout()
-        grid.setContentsMargins(0, 2, 0, 0)
-        grid.setHorizontalSpacing(7)
-        grid.setVerticalSpacing(1)
-        self.values = {}
-        # Minimal-Overlay: Runden-, Speed- und Reifendaten sind im Spiel-HUD bzw. Reifen-Overlay sichtbar.
-        # Dieses Fenster zeigt nur noch Referenz/Delta/Coach.
-        rows = [
-            ("Referenz", "—"),
-            ("Delta", "—"),
-            ("Coach", "—"),
-        ]
-        for r, (name, val) in enumerate(rows):
-            k = QLabel(name)
-            k.setFixedWidth(58)
-            k.setObjectName("ovlKey")  # 0.4.9.7
-            v = QLabel(val)
-            v.setWordWrap(False)
-            v.setObjectName("ovlVal")  # 0.4.9.7
-            grid.addWidget(k, r, 0)
-            grid.addWidget(v, r, 1)
-            self.values[name] = v
-        grid.setColumnStretch(1, 1)
-        root.addLayout(grid)
-
-    def paintEvent(self, event):
-        # Gleicher halbtransparenter HUD-Look wie Reifen-Overlay, aber kompakter.
-        painter = self._begin_paint()
-        self._paint_frame(painter, self._lw(), self._lh())
-
-    def _restyle(self):
-        light = self._st() == "light"
-        c = "#16161a" if light else "#f1f1f3"
-        key = "#666671" if light else "#ffffff"  # 0.3.1.0: Beschriftungen weiss statt grau
-        self.setStyleSheet(
-            "QWidget { background:transparent; color:%s; font-size:12px; }"
-            "QLabel { color:%s; background:transparent; }"
-            "QLabel#ovlTitle { color:%s; font-size:12px; font-weight:bold; }"
-            "QLabel#ovlKey { color:%s; font-size:10px; }"
-            "QLabel#ovlVal { color:%s; font-size:11px; font-weight:bold; }"
-            % (c, c, c, key, c))
-        self._restyle_status()  # 0.4.9.7
-
-    def _sem_color(self, kind):
-        """0.4.9.7: Warnfarben im hellen Design abdunkeln, sonst unlesbar."""
-        light = self._st() == "light"
-        if kind == "bad":
-            return "#c62828" if light else "#f85149"
-        return "#8a6100" if light else "#d29922"
-
-    def _restyle_status(self):
-        lab = getattr(self, "compact_status", None)
-        if lab is None:
-            return
-        kind = getattr(self, "_status_kind", "warn")
-        # 0.4.3.4: REC (rot) und PAUSE (gelb) ca. 10x Flaeche (26 px statt 12 px),
-        # Marcels Wunsch; LIVE/WARTET bleiben kompakt.
-        _size = 26 if kind in ("bad", "pause") else 12
-        lab.setStyleSheet("font-size:%dpx;font-weight:bold;color:%s;background:transparent;"
-                          % (_size, self._sem_color(kind)))
-
-    def _start_drag(self, event):
-        try:
-            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            event.accept()
-            return True
-        except Exception:
-            return False
-
-    def _move_drag(self, event):
-        try:
-            if self._drag_pos is not None:
-                self.move(event.globalPosition().toPoint() - self._drag_pos)
-                event.accept()
-                return True
-        except Exception:
-            pass
-        return False
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self._start_drag(event)
-
-    def mouseMoveEvent(self, event):
-        if event.buttons() & Qt.LeftButton:
-            self._move_drag(event)
-
-    def mouseReleaseEvent(self, event):
-        self._drag_pos = None
-
-    def set_value(self, key: str, value: str):
-        if key in self.values:
-            self.values[key].setText(value)
-
-    def _short_ref(self, main) -> str:
-        try:
-            txt = main.reference_display_label(short=True)
-            # Sehr kurze Anzeige fürs Overlay.
-            txt = txt.replace("Silverstone National Circuit | ", "")
-            if txt in ("Auto / offen", "—") and getattr(main, "live_best_reference_lap", None) is not None:
-                return f"Live-Ref Lap {main.live_best_reference_lap}"
-            if len(txt) > 34:
-                txt = txt[:31] + "…"
-            return txt
-        except Exception:
-            return "—"
-
-    def update_from_main(self, main):
-        last = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        if main.recording:
-            if getattr(main, "recording_paused", False):
-                self.compact_status.setText("\u25cf PAUSE")  # 0.4.3.4: Pause-Zustand im Overlay
-                self._status_kind = "pause"; self._restyle_status()
-            else:
-                self.compact_status.setText("\u25cf REC")
-                self._status_kind = "bad"; self._restyle_status()  # 0.4.9.7 / 0.4.3.4 gross
-        elif last:
-            self.compact_status.setText("● LIVE")
-            self.compact_status.setStyleSheet("font-size:12px;font-weight:bold;color:#3fb950;background:transparent;")
-        else:
-            self.compact_status.setText("WARTET")
-            self._status_kind = "warn"; self._restyle_status()  # 0.4.9.7
-
-        # Runde/Speed/Reifen bleiben bewusst ausgeblendet: Spiel-HUD + Reifen-Overlay übernehmen das.
-        self.set_value("Referenz", self._short_ref(main))
-
-        if getattr(main, "live_delta_s", None) is not None:
-            self.set_value("Delta", f"{main.live_delta_s:+.3f} s")
-            coach = getattr(main, "live_coach_line", "Live-Vergleich aktiv") or "Live-Vergleich aktiv"
-            if len(coach) > 42:
-                coach = coach[:39] + "…"
-            self.set_value("Coach", coach)
-        elif getattr(main, "segment_deltas", None) and getattr(main, "compare_lap", None):
-            total = sum(d.delta_s for d in main.segment_deltas)
-            self.set_value("Delta", f"Lap {main.compare_lap.lap_number}: {total:+.3f} s")
-            zones = main.grouped_problem_zones() if main.segment_deltas else []
-            if zones:
-                z = zones[0]
-                sec = main.sector_name_for_m(z[0])  # 0.2.9
-                sec_txt = f" ({sec})" if sec else ""
-                self.set_value("Coach", f"Zone {z[0]}-{z[1]} m{sec_txt} · {z[2]:+.3f}s")
-            else:
-                self.set_value("Coach", "keine große Verlustzone")
-        else:
-            self.set_value("Delta", "Referenz laden")
-            self.set_value("Coach", "Live sammelt Daten")
-
-
-class TireMiniWidget(OverlayStyleMixin, QWidget):
-    """Skalierbare Reifenanzeige (VR-tauglich). 0.5.9.4: drei Balken je Zone
-    (A/M/I). Balkenhoehe + %-Wert darueber = Verschleiss der Zone, Ampel
-    (>=75 gruen / >=40 gelb / sonst rot); Zonentemperatur darunter. Kopfzeile:
-    Druck (kPa) + Carcass-Temp. Ohne Pro-Zone-Quelle zeigen alle drei denselben
-    Verschleiss (wear_zones-Fallback). Flat/Lock-Warnung nur wenn warn_enabled."""
-    def __init__(self, name: str, value_side: str = "right"):
-        super().__init__()
-        self.name = name
-        self.value_side = value_side
-        self.pressure_kpa = 0.0
-        self.out_t = 0.0; self.mid_t = 0.0; self.in_t = 0.0
-        self.carcass = 0.0
-        self.wear = 0.0
-        self.wear_out = 0.0; self.wear_mid = 0.0; self.wear_in = 0.0  # 0.5.5.1: pro Zone (MFD)
-        self.wear_trend = 0.0
-        self.grip_score = 0
-        self.flat_status = "OK"
-        self.warn_enabled = True
-        self.scale = 1.0
-        self._apply_min_size()
-        self.setToolTip("Reifen: 3 Balken je Zone (A/M/I=aussen/mitte/innen). "
-                        "Balkenhoehe + % darueber = Verschleiss (gruen >=75 %, gelb >=40 %, "
-                        "rot darunter). Balken- und Zahlenfarbe = Zonentemperatur nach dem "
-                        "Temperaturfenster des Spiels (blau kalt, gruen optimal, orange warm, rot heiss). "
-                        "Fusszeile: Rad + Druck (kPa). Flat-/ABS-/Lock-Warnung nur wenn aktiviert.")
-
-    def _apply_min_size(self):
-        self.setMinimumSize(int(196 * self.scale), int(172 * self.scale))
-
-    def set_scale(self, scale):
-        self.scale = max(0.6, min(2.5, float(scale) or 1.0))
-        self._apply_min_size()
-        self.updateGeometry()
-        self.update()
-
-    def wheelEvent(self, event):
-        # 0.2.44: Mausrad ueber EINEM Reifen soll das GESAMTE Overlay skalieren
-        # (nicht den einzelnen Reifen-Baustein, der seit 0.2.42 die Mixin-Logik erbt).
-        pw = self.window()
-        if pw is not self and hasattr(pw, "wheelEvent"):
-            pw.wheelEvent(event)
-            return
-        super().wheelEvent(event)
-
-    def contextMenuEvent(self, event):
-        # 0.2.44: Rechtsklick ueber einem Reifen oeffnet das Menue des Overlays.
-        pw = self.window()
-        if pw is not self and hasattr(pw, "contextMenuEvent"):
-            pw.contextMenuEvent(event)
-            return
-        super().contextMenuEvent(event)
-
-    def set_data(self, pressure, out_t, mid_t, in_t, carcass, wear, grip_score=0,
-                 flat_status="OK", wear_trend=0.0, warn_enabled=True, wear_zones=None):
-        self.pressure_kpa = pressure or 0.0
-        self.out_t = out_t or 0.0; self.mid_t = mid_t or 0.0; self.in_t = in_t or 0.0
-        self.carcass = carcass or 0.0
-        self.wear = max(0.0, min(100.0, wear or 0.0))
-        if wear_zones and len(wear_zones) == 3:
-            self.wear_out, self.wear_mid, self.wear_in = [max(0.0, min(100.0, x or 0.0)) for x in wear_zones]
-        else:
-            self.wear_out = self.wear_mid = self.wear_in = self.wear
-        self.wear_trend = wear_trend or 0.0
-        self.grip_score = int(max(0, min(100, grip_score or 0)))
-        self.flat_status = flat_status or "OK"
-        self.warn_enabled = bool(warn_enabled)
-        self.update()
-
-    def rest_color(self) -> QColor:
-        if self.wear >= 85:
-            return QColor(25, 225, 45)
-        if self.wear >= 65:
-            return QColor(235, 215, 45)
-        if self.wear >= 45:
-            return QColor(255, 145, 25)
-        return QColor(240, 40, 30)
-
-    @staticmethod
-    def _wear_color(wv):
-        # 0.5.5.1: Farbe nach Rest-Verschleiss: viel Rest = gruen, abgefahren = rot
-        if wv >= 85:
-            return QColor(25, 225, 45)
-        if wv >= 65:
-            return QColor(235, 215, 45)
-        if wv >= 45:
-            return QColor(255, 145, 25)
-        return QColor(240, 40, 30)
-
-    @staticmethod
-    def _temp_pct(t):
-        """0.5.5.0: Zonentemperatur als Prozent im Arbeitsfenster (80-100 C = 100 %).
-        Einzige echte Pro-Zone-Groesse in RaceRoom ist die Temperatur - der Verschleiss
-        (tire_wear) ist ein Einzelwert. Deshalb speist die Temperatur die %-Balken."""
-        if t <= 0:
-            return 0.0
-        if 80.0 <= t <= 100.0:
-            return 100.0
-        if t < 80.0:
-            return max(0.0, (t - 55.0) / 25.0 * 100.0)
-        return max(0.0, (120.0 - t) / 20.0 * 100.0)
-
-    @staticmethod
-    def _bar_color(wear):
-        # 0.5.9.1: Verschleiss-Ampel nach Vorgabe:
-        #   >= 75 % Rest -> gruen, >= 40 % -> gelb, sonst rot.
-        if wear >= 75.0:
-            return QColor(25, 225, 45)
-        if wear >= 40.0:
-            return QColor(235, 205, 40)
-        return QColor(240, 45, 30)
-
-    def paintEvent(self, event):
-        p = self._begin_paint()
-        p.setRenderHint(QPainter.Antialiasing)
-        w = self._lw(); h = self._lh()
-
-        def F(px, bold=False):
-            f = p.font(); f.setPointSizeF(max(6.0, px)); f.setBold(bold); p.setFont(f)
-
-        # 0.5.9.5: Layout nach Mockup. Pro Zone (A/M/I = aussen/mitte/innen):
-        #   %-Wert oben + Balkenhoehe = Verschleiss (Ampel >=75 gruen/>=40 gelb/
-        #   sonst rot), Zonentemperatur darunter. Fusszeile: Rad-ID, Druck (kPa),
-        #   Carcass-Temp. HINWEIS: RaceRoom-Shared-Memory hat tire_wear nur EINMAL pro Rad
-        #   -> ohne Pro-Zone-Quelle zeigen alle drei denselben Wert (wear_zones-
-        #   Fallback); differenziert sich automatisch, sobald tireinfo/MFD liefert.
-        zt = [self.out_t, self.mid_t, self.in_t]
-        zw = [self.wear_out, self.wear_mid, self.wear_in]
-        # 0.5.9.6: schmaler + enger zusammen -> wirkt wie eine Reifen-Lauffflaeche.
-        group_w = w * 0.56
-        x0 = (w - group_w) / 2.0
-        gap = group_w * 0.05
-        b_w = (group_w - 2 * gap) / 3.0
-        cellw = b_w + gap
-        pct_top = h * 0.05; pct_h = h * 0.115
-        bar_top = h * 0.20; bar_bot = h * 0.68; bar_h = bar_bot - bar_top
-        temp_top = h * 0.70; temp_h = h * 0.12
-
-        # 0.5.9.7: Schriftgroessen skalieren mit dem Overlay UND passen garantiert
-        # in die (schmale) Spalte -> Werte bleiben immer lesbar, nie abgeschnitten.
-        # Fit gegen den breitesten Fall ("100%"/"100C"), damit alle drei gleich gross.
-        def fit_pt(text, max_w, max_h, start):
-            f = p.font(); f.setBold(True); s = float(start)
-            f.setPointSizeF(max(6.0, s)); fm = QFontMetricsF(f)
-            while s > 6.5 and (fm.horizontalAdvance(text) > max_w or fm.height() > max_h):
-                s -= 0.5; f.setPointSizeF(s); fm = QFontMetricsF(f)
-            return max(6.0, s)
-        pct_pt = fit_pt("100%", cellw * 0.98, pct_h, min(cellw * 0.62, h * 0.14))
-        temp_pt = fit_pt("100C", cellw * 0.98, temp_h, min(cellw * 0.55, h * 0.12))
-
-        for i in range(3):
-            bx = x0 + i * (b_w + gap)
-            cellx = bx - gap / 2.0
-            wv = max(0.0, min(100.0, zw[i]))
-            wc = self._bar_color(wv)
-            tc = temp_color_for_tire(zt[i])  # Balken + Temperatur: Farbe nach Temperaturfenster (wie im Spiel)
-            # %-Wert oben (Ampelfarbe), skaliert + fit
-            F(pct_pt, True); p.setPen(wc)
-            p.drawText(QRectF(cellx, pct_top, cellw, pct_h), Qt.AlignCenter, f"{wv:.0f}%")
-            # Balken: Track + Fuellung nach Verschleiss
-            p.setPen(QPen(self._border(), 1)); p.setBrush(QBrush(self._trackcol()))
-            p.drawRoundedRect(QRectF(bx, bar_top, b_w, bar_h), 4, 4)
-            fillh = bar_h * (wv / 100.0)
-            if fillh > 1.0:
-                p.setPen(Qt.NoPen); p.setBrush(QBrush(tc))
-                p.drawRoundedRect(QRectF(bx, bar_bot - fillh, b_w, fillh), 4, 4)
-            # Zonentemperatur unter dem Balken (temperaturfarbig), skaliert + fit
-            F(temp_pt, True); p.setPen(tc)
-            p.drawText(QRectF(cellx, temp_top, cellw, temp_h), Qt.AlignCenter, f"{zt[i]:.0f}C")
-
-        # Fusszeile: Rad-ID, Druck (kPa), Carcass-Temp
-        F(min(h * 0.066, 10), False); p.setPen(self._muted())
-        p.drawText(QRectF(0, h * 0.86, w, h * 0.12), Qt.AlignCenter,
-                   f"{self.name}   {self.pressure_kpa:.0f} kPa")
-
-        # Flat/Lock-Warnung (opt-in) rahmt die Balkengruppe
-        fs = (self.flat_status or "OK").upper()
-        if self.warn_enabled and fs != "OK":
-            warn = QColor(255, 60, 50) if ("KRIT" in fs or "PLATT" in fs or "FLAT" in fs) else QColor(255, 165, 35)
-            p.setPen(QPen(warn, 2)); p.setBrush(Qt.NoBrush)
-            p.drawRoundedRect(QRectF(x0 - 5, bar_top - 4, group_w + 10, bar_h + 8), 6, 6)
-            F(min(h * 0.07, 9), True); p.setPen(warn)
-            label = "PLATTE" if ("PLATT" in fs or "FLAT" in fs) else ("ABS!" if "ABS!" in fs else ("ABS" if "ABS" in fs else ("LOCK!" if ("LOCK!" in fs or "KRIT" in fs) else "LOCK")))
-            p.drawText(QRectF(x0 - 5, bar_top - h * 0.075, group_w + 10, h * 0.07), Qt.AlignCenter, label)
-        p.end()
-
 class LinkCard(QFrame):
     """0.2.0: klickbare Kachel, die eine Web-Seite im Standardbrowser oeffnet."""
     def __init__(self, title: str, subtitle: str, url: str, parent=None, slim: bool = False):
@@ -2784,9 +1213,6 @@ class SettingsWindow(QWidget):
         lay.addSpacing(10)
         self._build_ai_section(lay)
         lay.addStretch(1)
-        hint = QLabel("Overlay-Design (transparent / dunkel / hell) liegt weiterhin im Overlays-Menü.")
-        hint.setWordWrap(True); hint.setStyleSheet("color:#8a97a8;")
-        lay.addWidget(hint)
         btn_close = QPushButton("Schließen")
         btn_close.clicked.connect(self.close)
         lay.addWidget(btn_close)
@@ -2983,173 +1409,6 @@ class SectorTracker:
         return sum(self.best) if all(v > 0 for v in self.best) else 0.0
 
 
-class BlindSpotOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.5.9.13: Toter-Winkel-Warnung. Zwei Anzeigen LINKS/RECHTS leuchten
-    bernsteinfarben, sobald ein Auto seitlich im toten Winkel ist. Das Shared
-    Memory liefert KEINE Fahrzeug-Orientierung -> die Fahrtrichtung wird aus der
-    Positionsaenderung abgeleitet (geglaettet). Falls links/rechts vertauscht
-    sind: 'Toter Winkel: Seiten spiegeln' im Overlay-Menue."""
-    MAX_DIST = 12.0    # m: weiter entfernte Autos ignorieren
-    FWD_MAX = 6.0      # m: |Laengsversatz| (etwa neben mir, vorn bis hinten)
-    LAT_MIN = 1.0      # m: naeher = eigenes Auto / direkt daneben
-    LAT_MAX = 5.5      # m: weiter = Nachbarspur, kein toter Winkel
-    AMBER = QColor("#f5a623")
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Toter-Winkel Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(360, 120)
-        self.setMinimumSize(240, 96)
-        self._left = False
-        self._right = False
-        self._prev = None
-        self._hx = 0.0
-        self._hz = 0.0
-        self._flip = self._load_flip()
-        self._drag = None
-
-    @staticmethod
-    def _load_flip():
-        # 0.4.3.2: Marcels Test - die Seitenanzeige war verkehrt (links rechts).
-        # Die Zuordnung wird gedreht; ein alter gespeicherter "flip"-Wert wird
-        # sinnvoll uebernommen (invertiert), damit die Korrektur bei jedem
-        # bestehenden Setup greift. Neuer Schluessel "flip2" ab jetzt.
-        try:
-            if BLINDSPOT_CONFIG_PATH.exists():
-                data = _load_json_bak(BLINDSPOT_CONFIG_PATH)
-                if "flip2" in data:
-                    return bool(data["flip2"])
-                return not bool(data.get("flip", True))  # Migration: alte Bedeutung umkehren
-        except Exception:
-            pass
-        return False  # 0.4.3.2: ungeflippt = linke Seite links ( vorher True)
-
-    def set_flip(self, on):
-        self._flip = bool(on)
-        try:
-            _atomic_write_json(BLINDSPOT_CONFIG_PATH, {"flip2": self._flip})
-        except Exception:
-            pass
-        self.update()
-
-    def update_from_main(self, main):
-        s = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        self._compute(s)
-        self.update()
-
-    def _compute(self, s):
-        self._left = self._right = False
-        if s is None:
-            return
-        px = float(getattr(s, "pos_x", 0.0) or 0.0)
-        pz = float(getattr(s, "pos_z", 0.0) or 0.0)
-        spd = float(getattr(s, "speed_kmh", 0.0) or 0.0)
-        # Fahrtrichtung aus Positionsdelta (nur in Bewegung), exponentiell geglaettet
-        if self._prev is not None:
-            dx = px - self._prev[0]
-            dz = pz - self._prev[1]
-            d = (dx * dx + dz * dz) ** 0.5
-            if d > 0.25 and spd > 12.0:
-                a = 0.35
-                self._hx = (1 - a) * self._hx + a * (dx / d)
-                self._hz = (1 - a) * self._hz + a * (dz / d)
-        self._prev = (px, pz)
-        hlen = (self._hx * self._hx + self._hz * self._hz) ** 0.5
-        if hlen < 1e-3:
-            return
-        hx, hz = self._hx / hlen, self._hz / hlen
-        for opp in (getattr(s, "opponents", ()) or ()):
-            try:
-                ox, oz, in_pits = float(opp[1]), float(opp[2]), bool(opp[3])
-            except Exception:
-                continue
-            if in_pits:
-                continue
-            relx = ox - px
-            relz = oz - pz
-            dist = (relx * relx + relz * relz) ** 0.5
-            if dist < 0.5 or dist > self.MAX_DIST:
-                continue
-            fwd = relx * hx + relz * hz          # Laengsversatz (+ vor mir)
-            cross = relx * hz - relz * hx         # Seitenversatz (Vorzeichen = Seite)
-            lat = abs(cross)
-            if abs(fwd) > self.FWD_MAX or lat < self.LAT_MIN or lat > self.LAT_MAX:
-                continue
-            left = cross > 0
-            if self._flip:
-                left = not left
-            if left:
-                self._left = True
-            else:
-                self._right = True
-
-    def mousePressEvent(self, ev):
-        if ev.button() == Qt.LeftButton:
-            self._drag = ev.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            ev.accept()
-
-    def mouseMoveEvent(self, ev):
-        if self._drag is not None and (ev.buttons() & Qt.LeftButton):
-            self.move(ev.globalPosition().toPoint() - self._drag)
-            ev.accept()
-
-    def mouseReleaseEvent(self, ev):
-        self._drag = None
-
-    def _indicator(self, p, x, y, sq, active, label, direction):
-        fill = QColor(self.AMBER) if active else self._panel()
-        if not active:
-            fill.setAlpha(90)
-        # Ecken-Rahmen
-        p.setPen(QPen(self._faint(90) if not active else QColor(self.AMBER), 2))
-        p.setBrush(Qt.NoBrush)
-        cl = max(8, sq * 0.28)
-        for (ex, ey, dx1, dy1, dx2, dy2) in (
-            (x, y, cl, 0, 0, cl),
-            (x + sq, y, -cl, 0, 0, cl),
-            (x, y + sq, cl, 0, 0, -cl),
-            (x + sq, y + sq, -cl, 0, 0, -cl),
-        ):
-            p.drawLine(QPointF(ex, ey), QPointF(ex + dx1, ey + dy1))
-            p.drawLine(QPointF(ex, ey), QPointF(ex + dx2, ey + dy2))
-        # 0.4.2.11: Doppel-Chevron statt gefuelltem Quadrat (Marcels Wunsch,
-        # Vorschau im Chat freigegeben). Spitze zeigt zur Seite (direction -1/+1).
-        asz = sq * 0.62
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(fill, max(2.0, asz * 0.17), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        for k in (0, 1):
-            ax = x + sq / 2 - k * asz * 0.42 * direction
-            # 0.4.2.12-HOTFIX: QPainter.drawLine kennt KEINE 3-Punkt-Form -
-            # der Aufruf warf TypeError im paintEvent und liess die App abstuerzen.
-            # Zwei Einzel-Segmente statt einer Punkt-Kette.
-            apex_x = ax - direction * asz * 0.36
-            p.drawLine(QPointF(ax, y + sq / 2 - asz * 0.42), QPointF(apex_x, y + sq / 2))
-            p.drawLine(QPointF(apex_x, y + sq / 2), QPointF(ax, y + sq / 2 + asz * 0.42))
-        # Beschriftung oben/unten
-        p.setFont(QFont("Segoe UI", 7, QFont.DemiBold))
-        p.setPen(self._muted())
-        p.drawText(QRectF(x - 6, y - 15, sq + 12, 12), Qt.AlignCenter, "BLIND SPOT")
-        p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-        p.setPen(self._muted())
-        p.drawText(QRectF(x - 6, y + sq + 3, sq + 12, 12), Qt.AlignCenter, label)
-
-    def paintEvent(self, _):
-        p = self._begin_paint()
-        p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        sq = min(h - 34, (w - 36) / 2)
-        sq = max(24, sq)
-        cy = (h - sq) / 2 + 3
-        self._indicator(p, 14, cy, sq, self._left, "LEFT", -1)
-        self._indicator(p, w - 14 - sq, cy, sq, self._right, "RIGHT", 1)
-        p.end()
-
-
 class BrakeWearModel:
     """0.4.9.2: Schaetzung der Bremsbelastung, weil RaceRoom keinen Verschleisskanal
     ausgibt (die Physik kennt ihn, Studio 397 schreibt ihn nicht in den Telemetrie-
@@ -3222,8 +1481,7 @@ class BrakeWearModel:
         return [self._to_c(v) for v in self._raw_last] if hasattr(self, "_raw_last") else [None] * 4
 
     def update(self, s):
-        """Pro Telemetrie-Tick aufrufen. Laeuft unabhaengig davon, ob das
-        Overlay offen ist - sonst gingen Werte beim Schliessen verloren."""
+        """Pro Telemetrie-Tick aufrufen, damit das Modell stets aktuelle Werte hat."""
         if s is None:
             return
         try:
@@ -3293,131 +1551,6 @@ class BrakeWearModel:
         self.cfg["thermal_ref"] = float(self.cfg["thermal_ref"]) * factor
         self.save()
         return True
-
-
-class BrakeTempOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.4.9.0/0.4.9.2: Bremsscheibentemperaturen je Rad (brake_temp) plus
-    geschaetzter Belagverschleiss aus dem BrakeWearModel (thermischer Stress +
-    Reibarbeit), weil RaceRoom keinen Verschleisskanal ausgibt. Die Prozentzahl ist ein
-    Modellwert - Doppelklick setzt die Stint-Werte zurueck."""
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Bremstemperatur Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(244, 210)
-        self.setMinimumSize(200, 180)
-        self._raw = [0.0, 0.0, 0.0, 0.0]
-        self._model = None   # 0.4.9.2
-        self._bias = 0.0
-        self._press = 0.0
-        self._min_seen = None
-        self._live = False
-        self._drag = None
-
-    def update_from_main(self, main):
-        s = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        if not s:
-            self._live = False; self.update(); return
-        self._raw = [float(getattr(s, f"brake_{k}_temp_raw", 0.0) or 0.0) for k in ("fl", "fr", "rl", "rr")]
-        self._model = getattr(main, "brake_model", None)  # 0.4.9.2
-        self._bias = float(getattr(s, "rear_brake_bias", 0.0) or 0.0)
-        self._press = max(float(getattr(s, f"brake_{k}_pressure", 0.0) or 0.0) for k in ("fl", "fr", "rl", "rr"))
-        vals = [v for v in self._raw if v > 1.0]
-        if vals:
-            m = min(vals)
-            self._min_seen = m if self._min_seen is None else min(self._min_seen, m)
-        self._live = bool(vals)
-        self.update()
-
-    def mouseDoubleClickEvent(self, ev):   # 0.4.9.2
-        if self._model is not None:
-            self._model.reset()
-        self.update()
-
-    def _to_c(self, v):
-        if v <= 1.0:
-            return None
-        return v
-
-    def _col(self, c):   # 0.4.9.2: war @staticmethod und rief self._muted() -> NameError
-        if c is None:
-            return self._muted()
-        if c < 150:
-            return QColor("#58a6ff")     # kalt
-        if c < 350:
-            return QColor("#3fb950")     # Arbeitsfenster
-        if c < 600:
-            return QColor("#e3b341")
-        return QColor("#f85149")         # ueberhitzt
-
-    def mousePressEvent(self, ev):
-        if ev.button() == Qt.LeftButton:
-            self._drag = ev.globalPosition().toPoint() - self.frameGeometry().topLeft(); ev.accept()
-
-    def mouseMoveEvent(self, ev):
-        if self._drag is not None and (ev.buttons() & Qt.LeftButton):
-            self.move(ev.globalPosition().toPoint() - self._drag); ev.accept()
-
-    def mouseReleaseEvent(self, ev):
-        self._drag = None
-
-    def paintEvent(self, _):
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        f = QFont(); f.setPointSize(9); f.setBold(True); p.setFont(f)
-        self._draw_title(p, QRectF(10, 6, w - 20, 16), "BREMSEN \u00b0C")
-        if not self._live:
-            p.setPen(self._muted())
-            p.drawText(QRectF(0, h / 2 - 10, w, 20), Qt.AlignCenter, "keine Bremstemperatur")
-            p.end(); return
-        pad = 12; top = 28
-        cw = (w - 3 * pad) / 2.0
-        ch = (h - top - pad - 14) / 2.0
-        labels = ["VL", "VR", "HL", "HR"]
-        for i in range(4):
-            r = i // 2; c = i % 2
-            x = pad + c * (cw + pad); y = top + r * (ch + 8)
-            cval = self._to_c(self._raw[i])
-            col = self._col(cval)
-            p.setPen(QPen(self._border(), 1)); p.setBrush(self._panel())
-            p.drawRoundedRect(QRectF(x, y, cw, ch), 7, 7)
-            fl = QFont(); fl.setPointSize(8); p.setFont(fl); p.setPen(self._muted())
-            p.drawText(QRectF(x + 6, y + 3, cw - 12, 12), Qt.AlignLeft, labels[i])
-            fv = QFont(); fv.setPointSize(13); fv.setBold(True); p.setFont(fv); p.setPen(col)
-            p.drawText(QRectF(x, y + 10, cw, ch - 26), Qt.AlignCenter,
-                       "\u2014" if cval is None else f"{cval:.0f}")
-            # Verschleiss je Rad (Modell-Schaetzung, RaceRoom liefert keinen Verschleisskanal)
-            if self._model is not None:
-                wpct = self._model.wear_pct(i)
-                wcol = QColor("#f85149") if wpct >= 85 else QColor("#e3b341") if wpct >= 60 else QColor("#3fb950")
-                bw2 = cw - 12
-                p.setPen(Qt.NoPen); p.setBrush(self._trackcol())
-                p.drawRoundedRect(QRectF(x + 6, y + ch - 14, bw2, 5), 2, 2)
-                p.setBrush(wcol)
-                p.drawRoundedRect(QRectF(x + 6, y + ch - 14, max(bw2 * min(wpct / 100.0, 1.0), 2), 5), 2, 2)
-                fw2 = QFont(); fw2.setPointSize(8); p.setFont(fw2); p.setPen(wcol)
-                p.drawText(QRectF(x, y + ch - 26, cw - 6, 12), Qt.AlignRight, f"{wpct:.0f} %")
-        fn = QFont(); fn.setPointSize(7); p.setFont(fn); p.setPen(self._muted())
-        unit = "\u00b0C"
-        # 0.4.9.1: Bremsbalance + Druck; Verschleiss existiert im Shared Memory nicht
-        p.drawText(QRectF(0, h - 28, w, 12), Qt.AlignCenter,
-                   f"{unit}  \u00b7  Balance hinten {self._bias * 100:.0f} %  \u00b7  Druck {self._press * 100:.0f} %")
-        if self._model is not None:
-            m = self._model
-            fade = m.fading_risk()
-            fl2 = QFont(); fl2.setPointSize(8); fl2.setBold(fade); p.setFont(fl2)
-            p.setPen(QColor("#f85149") if fade else self._muted())
-            hot = max([c for c in m.temps_c() if c is not None] or [0.0])
-            p.drawText(QRectF(0, h - 15, w, 13), Qt.AlignCenter,
-                       ("FADING-GEFAHR \u00b7 " if fade else "")
-                       + "Verschlei\u00df gesch\u00e4tzt"
-                       + f" \u00b7 Peak {hot:.0f} \u00b0C")
-        p.end()
 
 
 class FuelCalculatorDialog(QDialog):
@@ -3561,291 +1694,6 @@ class FuelCalculatorDialog(QDialog):
             edit.setText(txt)
         finally:
             self._updating = False
-
-
-class FuelOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.4.9.0: Kraftstoff - Inhalt in Litern und Prozent, Kapazitaet, Verbrauch
-    der letzten Runde, Schnitt und Reichweite in Runden. Bei Hypercars zusaetzlich
-    die virtuelle Energie (mVirtualEnergy)."""
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Sprit Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.resize(238, 158)
-        self.setMinimumSize(190, 130)
-        self.fuel = 0.0
-        self.cap = 0.0
-        self.venergy = 0.0
-        self.last_use = 0.0
-        self.avg_use = 0.0
-        self._uses = []
-        self._lap = None
-        self._fuel_at_lap = None
-        self._live = False
-        self._drag = None
-
-    def update_from_main(self, main):
-        s = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        if not s:
-            self._live = False; self.update(); return
-        self.fuel = float(getattr(s, "fuel_l", 0.0) or 0.0)
-        self.cap = float(getattr(s, "fuel_capacity_l", 0.0) or 0.0)
-        self.venergy = float(getattr(s, "virtual_energy", 0.0) or 0.0)
-        lap = int(getattr(s, "lap_number", 0) or 0)
-        if self._lap is None:
-            self._lap = lap; self._fuel_at_lap = self.fuel
-        elif lap != self._lap:
-            if self._fuel_at_lap is not None:
-                used = self._fuel_at_lap - self.fuel
-                if 0.05 < used < 30.0 and not bool(getattr(s, "in_pits", False)):
-                    self.last_use = used
-                    self._uses.append(used)
-                    if len(self._uses) > 5:
-                        del self._uses[0:len(self._uses) - 5]
-                    self.avg_use = sum(self._uses) / len(self._uses)
-            self._lap = lap; self._fuel_at_lap = self.fuel
-        self._live = True
-        self.update()
-
-    def laps_left(self):
-        base = self.avg_use or self.last_use
-        return (self.fuel / base) if base > 0.01 else None
-
-    def mousePressEvent(self, ev):
-        if ev.button() == Qt.LeftButton:
-            self._drag = ev.globalPosition().toPoint() - self.frameGeometry().topLeft(); ev.accept()
-
-    def mouseMoveEvent(self, ev):
-        if self._drag is not None and (ev.buttons() & Qt.LeftButton):
-            self.move(ev.globalPosition().toPoint() - self._drag); ev.accept()
-
-    def mouseReleaseEvent(self, ev):
-        self._drag = None
-
-    def paintEvent(self, _):
-        p = self._begin_paint(); p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = self._lw(), self._lh()
-        self._paint_frame(p, w, h)
-        f = QFont(); f.setPointSize(9); f.setBold(True); p.setFont(f)
-        self._draw_title(p, QRectF(10, 6, w - 20, 16), "KRAFTSTOFF")
-        if not self._live:
-            p.setPen(self._muted()); p.drawText(QRectF(0, h / 2 - 10, w, 20), Qt.AlignCenter, "warte auf Telemetrie")
-            p.end(); return
-        pct = (self.fuel / self.cap) if self.cap > 0.1 else 0.0
-        col = QColor("#f85149") if pct < 0.10 else QColor("#e3b341") if pct < 0.25 else QColor("#3fb950")
-        fv = QFont(); fv.setPointSize(19); fv.setBold(True); p.setFont(fv); p.setPen(col)
-        p.drawText(QRectF(10, 24, w - 20, 26), Qt.AlignLeft, f"{self.fuel:.1f} l")
-        fs = QFont(); fs.setPointSize(10); p.setFont(fs); p.setPen(self._muted())
-        p.drawText(QRectF(10, 26, w - 20, 24), Qt.AlignRight,
-                   f"{pct * 100:.0f} %  von {self.cap:.0f} l" if self.cap > 0.1 else "Kapazit\u00e4t \u2014")
-        # Balken
-        bx, by, bw, bh = 10, 54, w - 20, 10
-        p.setPen(Qt.NoPen); p.setBrush(self._trackcol()); p.drawRoundedRect(QRectF(bx, by, bw, bh), 5, 5)
-        p.setBrush(col); p.drawRoundedRect(QRectF(bx, by, max(bw * min(pct, 1.0), 3), bh), 5, 5)
-
-        def row(y, label, value, color=None):
-            self._kv_row(p, w, y, label, value, color)
-
-        row(72, "letzte Runde", f"{self.last_use:.2f} l" if self.last_use > 0 else "\u2014")
-        row(92, "\u00d8 (5 Runden)", f"{self.avg_use:.2f} l" if self.avg_use > 0 else "\u2014")
-        ll = self.laps_left()
-        row(112, "Reichweite", f"{ll:.1f} Runden" if ll else "\u2014",
-            QColor("#f85149") if (ll is not None and ll < 2) else self._fg())
-        if self.venergy > 0.0001:
-            row(132, "Virt. Energie", f"{self.venergy * 100:.0f} %", QColor("#58a6ff"))
-        p.end()
-
-
-class LimitOverlayWindow(OverlayStyleMixin, QWidget):
-    """0.4.8.7 Limit-Meter (visuell, kein Ton): Grip-Kreis aus mLocalAccel.
-    Zeigt die kombinierte g-Kraft als Punkt im g-g-Diagramm und in Prozent deines
-    in dieser Session gezeigten Maximums. Gruen = Luft, Rot = am Limit, Magenta =
-    drueber (Rutschen/Blockieren ueber die Schlupf-Kanaele). Selbst-diagnostizierend:
-    meldet, wenn der Beschleunigungskanal leer durchkommt. Doppelklick = Kalibrierung
-    zuruecksetzen. Verschiebbar wie die anderen Overlays (rahmenlos, always-on-top)."""
-
-    TRAIL = 24
-    SLIP_LIMIT = 2.5      # m/s Schlupf am Patch -> "drueber"
-    G_CAP = 2.3           # implausible Spitzen (Curbs) ignorieren
-    CALIB_G = 1.0         # ab diesem gezeigten Max gilt % als kalibriert
-
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("R3E Limit Overlay")
-        self.setWindowFlags(Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # Overlays duerfen RaceRoom nie den Fokus nehmen
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)  # klaut RaceRoom nicht den Fokus
-        self.resize(210, 250)
-        self.setMinimumSize(160, 190)
-        self._lat = 0.0
-        self._long = 0.0
-        self._gmax = 0.0
-        self._slip = 0.0
-        self._trail = []
-        self._live = False
-        self._accel_seen = False
-        self._slip_seen = False
-        self._samples = 0
-        self._veh = None
-        self._drag = None
-
-    def reset_calibration(self):
-        self._gmax = 0.0
-        self._trail = []
-
-    def update_from_main(self, main):
-        s = getattr(main, "last_live_sample", None) or (main.samples[-1] if getattr(main, "samples", None) else None)
-        if not s:
-            self._live = False
-            self.update()
-            return
-        veh = getattr(s, "vehicle_name", "") or ""
-        if veh != self._veh:
-            self._veh = veh
-            self.reset_calibration()
-        lat = float(getattr(s, "accel_lat_ms2", 0.0) or 0.0) / 9.81
-        lng = float(getattr(s, "accel_long_ms2", 0.0) or 0.0) / 9.81
-        self._lat = lat
-        self._long = lng
-        self._slip = max(float(getattr(s, "tire_fl_slip_ms", 0.0) or 0.0),
-                         float(getattr(s, "tire_fr_slip_ms", 0.0) or 0.0),
-                         float(getattr(s, "tire_rl_slip_ms", 0.0) or 0.0),
-                         float(getattr(s, "tire_rr_slip_ms", 0.0) or 0.0))
-        self._samples += 1
-        if abs(lat) > 1e-4 or abs(lng) > 1e-4:
-            self._accel_seen = True
-        if self._slip > 1e-4:
-            self._slip_seen = True
-        comb = (lat * lat + lng * lng) ** 0.5
-        moving = (float(getattr(s, "speed_kmh", 0.0) or 0.0) > 50.0
-                  and not bool(getattr(s, "in_pits", False)))
-        if moving and comb <= self.G_CAP and comb > self._gmax:
-            self._gmax = comb
-        self._trail.append((lat, lng))
-        if len(self._trail) > self.TRAIL:
-            del self._trail[0:len(self._trail) - self.TRAIL]
-        self._live = True
-        self.update()
-
-    def _comb(self):
-        return (self._lat * self._lat + self._long * self._long) ** 0.5
-
-    def _pct(self):
-        if self._gmax < 1e-3:
-            return None
-        return self._comb() / self._gmax
-
-    def _state(self):
-        """(Farbe, Kurzlabel, prozenttext)"""
-        if not self._accel_seen and self._samples > 30:
-            return (self._muted(), "kein Accel-Kanal", "--")
-        if self._slip_seen and self._slip >= self.SLIP_LIMIT:
-            return (QColor("#d24bff"), "DRÜBER", self._pct_text())
-        if self._gmax < self.CALIB_G:
-            return (QColor("#58a6ff"), "kalibriert …", "--")
-        pct = self._pct() or 0.0
-        if pct < 0.85:
-            return (QColor("#3fb950"), "Luft", self._pct_text())
-        if pct < 0.97:
-            return (QColor("#e3b341"), "nah", self._pct_text())
-        return (QColor("#f85149"), "AM LIMIT", self._pct_text())
-
-    def _pct_text(self):
-        p = self._pct()
-        if p is None:
-            return "--"
-        return f"{min(p, 1.35) * 100:.0f}%"
-
-    # verschiebbar (rahmenlos)
-    def mousePressEvent(self, ev):
-        if ev.button() == Qt.LeftButton:
-            self._drag = ev.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            ev.accept()
-
-    def mouseMoveEvent(self, ev):
-        if self._drag is not None and (ev.buttons() & Qt.LeftButton):
-            self.move(ev.globalPosition().toPoint() - self._drag)
-            ev.accept()
-
-    def mouseReleaseEvent(self, ev):
-        self._drag = None
-
-    def mouseDoubleClickEvent(self, ev):
-        self.reset_calibration()
-        self.update()
-
-    def paintEvent(self, _):
-        p = self._begin_paint()
-        p.setRenderHint(QPainter.Antialiasing, True)
-        w = self._lw()
-        h = self._lh()
-        # Hintergrund
-        self._paint_frame(p, w, h)
-
-        color, label, ptxt = self._state()
-
-        # Kreis-Geometrie (oben), Text (unten)
-        pad = 12
-        gauge_h = h - 66
-        cx = w / 2.0
-        cy = pad + gauge_h / 2.0
-        R = min(w - 2 * pad, gauge_h) / 2.0 - 2
-
-        # aeusserer Grip-Kreis
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(self._border(), 2))
-        p.drawEllipse(QPointF(cx, cy), R, R)
-        # 85%- und 97%-Ringe zur Orientierung
-        p.setPen(QPen(self._faint(48), 1, Qt.DashLine))
-        p.drawEllipse(QPointF(cx, cy), R * 0.85, R * 0.85)
-        p.drawEllipse(QPointF(cx, cy), R * 0.97, R * 0.97)
-        # Fadenkreuz
-        p.setPen(QPen(self._faint(52), 1))
-        p.drawLine(QPointF(cx - R, cy), QPointF(cx + R, cy))
-        p.drawLine(QPointF(cx, cy - R), QPointF(cx, cy + R))
-
-        # Skala: R entspricht dem gezeigten Maximum (bzw. 1.2g bis kalibriert)
-        scale = self._gmax if self._gmax >= self.CALIB_G else 1.2
-
-        def to_pt(lat, lng):
-            # lat -> x (rechts +), long -> y: Bremsen (negativ) nach unten
-            x = cx + max(-1.4, min(1.4, lat / scale)) * R
-            y = cy + max(-1.4, min(1.4, lng / scale)) * R
-            return QPointF(x, y)
-
-        # Trail
-        if len(self._trail) > 1:
-            path = QPainterPath()
-            for i, (la, lo) in enumerate(self._trail):
-                pt = to_pt(la, lo)
-                path.moveTo(pt) if i == 0 else path.lineTo(pt)
-            p.setPen(QPen(QColor(color.red(), color.green(), color.blue(), 90), 2))
-            p.drawPath(path)
-
-        # aktueller Punkt
-        cur = to_pt(self._lat, self._long)
-        p.setPen(QPen(self._bg(), 2))
-        p.setBrush(color)
-        p.drawEllipse(cur, 6, 6)
-
-        # Prozent gross
-        p.setPen(color)
-        f = QFont(); f.setPointSize(20); f.setBold(True); p.setFont(f)
-        p.drawText(QRectF(0, h - 58, w, 30), Qt.AlignCenter, ptxt)
-        # Label
-        f2 = QFont(); f2.setPointSize(10); f2.setBold(True); p.setFont(f2)
-        p.drawText(QRectF(0, h - 30, w, 16), Qt.AlignCenter, label)
-        # g-Wert + gezeigtes Max klein
-        f3 = QFont(); f3.setPointSize(8); p.setFont(f3)
-        p.setPen(self._muted())
-        info = f"{self._comb():.2f} g   ·   Max {self._gmax:.2f} g" if self._accel_seen else "warte auf Telemetrie"
-        p.drawText(QRectF(0, h - 15, w, 13), Qt.AlignCenter, info)
-        p.end()
 
 
 class UpdateDownloadWorker(QThread):
@@ -4315,30 +2163,16 @@ class Main(QMainWindow):
         self.recording_paused = False  # 0.4.3.4: Pause-Hotkey (Standard F3)
         self.recording_signature = None
         self.rejected_sample_count = 0
-        self.overlay_window = None
-        self.corner_name_overlay_window = None  # 0.2.37
         self.corner_list = []  # 0.2.37: erkannte Kurven der aktuellen Strecke
         self.corner_track = ""  # 0.2.37
-        self.corner_track_len = 0.0  # 0.2.37
-        self.limit_overlay_window = None  # 0.4.8.7
-        self.blindspot_overlay_window = None   # 0.5.9.13: Toter-Winkel-Overlay
-        self.vr_board = None   # 0.4.0.0: VR-Tafel (kein Fenster - PBVR Shared Memory)
         self.lift_coast_lap = None
         self.lift_coast_time_s = 0.0
         self.lift_coast_estimated_saved_l = 0.0
         self._lift_coast_throttle_rate = None  # EMA l/s Verbrauch unter Vollgas dieser Runde
         self._lift_coast_last_fuel_l = None
         self._lift_coast_last_ts = None
-        self.brake_overlay_window = None     # 0.4.9.0
-        self.fuel_overlay_window = None      # 0.4.9.0
         self.sector_tracker = SectorTracker()  # 0.4.9.0
-        self.pit_overlay_window = None       # 0.4.9.1
-        self.coach_strategy_window = None    # 0.5.10: Setup-Coach-Handoff
-        self.delta_overlay_window = None
-        self.gapline_overlay_window = None  # 0.3.1.1: Abstand einzeilig (V/H in einer Zeile)
         self._fuel_calc_dlg = None  # 0.3.1.2: Sprit-Rechner (nicht-modal)
-        self.damage_overlay_window = None
-        self.overlay_style = self.load_overlay_style()  # 0.4.9.1
         self.brake_model = BrakeWearModel(config_path=str(BRAKE_MODEL_PATH))  # 0.4.9.2
         self.damage_model = DamageModel(config_path=str(DAMAGE_MODEL_PATH))  # 0.4.9.4
         self.tts = SpeechEngine(config_path=str(EXPORT_DIR / "tts_config.json"))  # 0.4.7.2
@@ -4358,7 +2192,6 @@ class Main(QMainWindow):
         self.auto_bestlap_time_s = None
         self.auto_bestlap_live_mode = True
         self.last_record_hotkey_ts = 0.0
-        self.last_overlay_hotkey_ts = 0.0
         self.last_auto_hotkey_ts = 0.0
         self.last_snapshot_hotkey_ts = 0.0
         self.last_report_save_error = ""
@@ -4446,7 +2279,6 @@ class Main(QMainWindow):
         self.btn_export = QPushButton("Export-Ordner öffnen")
         self.btn_ref_export = QPushButton("Referenz exportieren")
         self.btn_ref_import = QPushButton("Referenz importieren")
-        self.btn_overlay = QPushButton("Monitor-Overlay")
         self.btn_auto_bestlap = QPushButton("Auto-Bestlap: AN")
         self.btn_auto_switch = QPushButton("Auto-Wechsel: AN")
         self.btn_live_log = QPushButton("Live-Log: AUS")
@@ -4456,7 +2288,7 @@ class Main(QMainWindow):
         )
         # Diese Buttons bleiben als interne Ausloeser (Hotkeys/Menues rufen click() auf), sind aber nie sichtbar.
         for _b in (self.btn_snapshot, self.btn_stop, self.btn_csv, self.btn_clear, self.btn_export,
-                   self.btn_ref_export, self.btn_ref_import, self.btn_overlay,
+                   self.btn_ref_export, self.btn_ref_import,
                    self.btn_auto_bestlap, self.btn_auto_switch, self.btn_live_log):
             _b.setVisible(False)
         # Optionale SimHub-Vergleichswerte (Debug) existieren nur noch als unsichtbare Felder.
@@ -4465,100 +2297,6 @@ class Main(QMainWindow):
 
         from PySide6.QtWidgets import QToolButton, QMenu
         top_l.addWidget(self.btn_record)
-        # 0.3.0.2: Alle grauen Kopfleisten-Buttons (Report, Overlays, Coach, Mehr,
-        # Einstellungen) sind in EINEM Menue-Button gebuendelt. Die einzelnen
-        # QToolButtons bleiben als Menue-Traeger bestehen, sind aber nicht mehr
-        # einzeln in der Leiste sichtbar.
-        self.btn_overlays = QToolButton()
-        self.btn_overlays.setText("Overlays  ▾")
-        self.btn_overlays.setPopupMode(QToolButton.InstantPopup)
-        _ov = KeepOpenMenu(self.btn_overlays)
-        # 0.4.0.6: Menue bleibt bei Haken-Klicks offen (mehrere Overlays
-        # nacheinander anwaehlen) und laesst sich per Zipfelmuster oben
-        # als festes Fenster "abreissen".
-        _ov.setTearOffEnabled(True)
-        # 0.3.2.0: Jeder Overlay-Eintrag bekommt einen Haken, sobald das
-        # Overlay offen ist. _sync_overlay_menu_checks() haelt die Haken
-        # aktuell - auch nach der automatischen Sitzungs-Wiederherstellung
-        # und bei Hotkey-Toggles.
-        self._ov_toggle_acts = {}
-        self._ov_toggle_slots = {}  # 0.4.0.7: fuer das Verwaltungsfenster
-
-        def _ov_toggle(label, slot, attr):
-            a = _ov.addAction(label, slot)
-            a.setCheckable(True)
-            self._ov_toggle_acts[attr] = a
-            self._ov_toggle_slots[attr] = (label, slot)  # 0.4.0.7
-
-        # 0.4.0.7: dauerhaftes Verwaltungsfenster - Popup-Menues schliessen
-        # sich, sobald ein Klick ein neues Overlay-Fenster oeffnet
-        # (Fokuswechsel). Dieses Fenster bleibt offen, bis man es selbst
-        # schliesst.
-        _ov.addAction("Alle im Fenster verwalten (bleibt offen) …", self.open_overlay_manager)
-        _ov.addSeparator()
-        _ov_toggle("Monitor-Overlay", self.toggle_overlay, "overlay_window")
-        _ov.addSeparator()
-        _ov_toggle("Überholalarm (hinten)", self.toggle_overtake_overlay, "overtake_overlay_window")
-        _ov_toggle("Abstand & Distanz", self.toggle_delta_overlay, "delta_overlay_window")
-        _ov_toggle("Abstand einzeilig", self.toggle_gapline_overlay, "gapline_overlay_window")  # 0.3.1.1: 'V -1,234 <-> H +0,567' in einer Zeile
-        _ov_toggle("Boxenstopp", self.toggle_pit_overlay, "pit_overlay_window")
-        _ov_toggle("Setup-Coach Strategie", self.toggle_coach_strategy_overlay, "coach_strategy_window")  # 0.5.10
-        _ov_toggle("Fahrzeugschäden", self.toggle_damage_overlay, "damage_overlay_window")
-        _ov_toggle("Toter Winkel", self.toggle_blindspot_overlay, "blindspot_overlay_window")
-        self.act_blindspot_flip = _ov.addAction("Toter Winkel: Seiten spiegeln")
-        self.act_blindspot_flip.setCheckable(True)
-        self.act_blindspot_flip.setChecked(BlindSpotOverlayWindow._load_flip())
-        self.act_blindspot_flip.toggled.connect(self.set_blindspot_flip)
-        # 0.4.0.0: VR-Spiegel "Monitor 1:1" (PBVR v2). Der OpenXR-API-Layer
-        # im Spiel (Pre-Release poc-vr-layer) liest die Leinwand aus dem
-        # PBVR-Shared-Memory und reicht sie als Quad in die VR ein. Die
-        # Leinwand entspricht der Bildschirmflaeche: jedes offene Desktop-
-        # Overlay erscheint exakt an seiner Monitor-Position in der VR -
-        # verschieben/skalieren/Deckkraft/zumachen wirkt sofort.
-        self.act_vr_overlay = _ov.addAction("VR-Overlay (Monitor 1:1)", self.toggle_vr_overlay)
-        self.act_vr_overlay.setCheckable(True)
-        self.act_vr_frame = _ov.addAction("VR: Leinwand-Rahmen zeigen")
-        self.act_vr_frame.setCheckable(True)
-        self.act_vr_frame.setChecked(bool(vr_overlay.load_config(VR_CONFIG_PATH).get("show_frame", True)))
-        # 0.4.0.3: explizite Verbindung - addAction(text, slot) kann das
-        # triggered-Argument verschlucken, dann wirkte der Haken nicht.
-        self.act_vr_frame.toggled.connect(self.set_vr_frame_visible)
-        _ov.addAction("VR: Einstellungen …", self.open_vr_settings)
-        # 0.4.0.4: Diagnose - zeichnet einen magentafarbenen gestrichelten
-        # Rahmen in die Leinwand (sicht man ihn in der VR, kommt das
-        # PitBoss-Bild an) und schreibt alle 5 s die Spiegel-Fakten ins
-        # Live-Log (Groesse, gespiegelte Overlays, Rahmen, Bild-Zaehler).
-        self.act_vr_debug = _ov.addAction("VR: Diagnose anzeigen")
-        self.act_vr_debug.setCheckable(True)
-        self.act_vr_debug.setChecked(bool(vr_overlay.load_config(VR_CONFIG_PATH).get("vr_debug", False)))
-        self.act_vr_debug.toggled.connect(self.set_vr_debug)
-        # 0.4.1.0: Anordnen-Modus - Overlays blind per Hotkey (Standard F4,
-        # frei belegbar) in der VR verschieben, wenn der Desktop vom Spiel
-        # ueberdeckt ist. Auswahl-Markierung in Tuerkis direkt auf der Tafel.
-        self.act_vr_arrange = _ov.addAction("VR: Overlays anordnen")
-        self.act_vr_arrange.setCheckable(True)
-        self.act_vr_arrange.setChecked(False)
-        self.act_vr_arrange.toggled.connect(self.toggle_vr_arrange)
-        # 0.4.4.4: Alle VR-Tafeln vor die aktuelle Blickrichtung richten
-        # (z. B. direkt nach der VR-Neuzentrierung in Virtual Desktop).
-        self.act_vr_recenter = _ov.addAction("VR: Overlays zur Blickrichtung ausrichten")
-        self.act_vr_recenter.triggered.connect(self.vr_recenter)
-        _ov_toggle("Bremstemperaturen (inkl. Verschleiß-Schätzung)", self.toggle_brake_overlay, "brake_overlay_window")
-        _ov_toggle("Kraftstoff", self.toggle_fuel_overlay, "fuel_overlay_window")
-        _ov_toggle("Kurven-Namen", self.toggle_corner_name_overlay, "corner_name_overlay_window")  # 0.2.41: ins Overlays-Menue verschoben (war unter Mehr)
-        _ov_toggle("Limit-Meter", self.toggle_limit_overlay, "limit_overlay_window")
-        _ov.addSeparator()
-        _stylemenu = _ov.addMenu("Design aller Overlays")
-        self.overlay_style_actions = {}
-        for _key, _label in (("transparent", "Transparent (durchscheinend)"),
-                             ("dark", "Deckend dunkel"),
-                             ("light", "Deckend hell")):
-            _a = _stylemenu.addAction(_label)
-            _a.setCheckable(True)
-            _a.setChecked(getattr(self, "overlay_style", "transparent") == _key)
-            _a.triggered.connect(lambda _c=False, k=_key: self.set_overlay_style(k))
-            self.overlay_style_actions[_key] = _a
-        self.btn_overlays.setMenu(_ov)
 
         self.btn_coach = QToolButton()
         self.btn_coach.setText("Coach  ▾")
@@ -4612,7 +2350,7 @@ class Main(QMainWindow):
         self.act_include_invalid.toggled.connect(self.toggle_include_invalid_laps)
         _more.addAction("Hotkeys belegen …", self.open_hotkey_settings)  # 0.2.5
         _more.addAction("Sprit-Rechner …", self.open_fuel_calculator)  # 0.3.1.2: Liter fuer X Runden oder X Minuten
-        _more.addAction("Kurven benennen …", self.open_corner_name_dialog)  # 0.2.37; Overlay-Umschalter seit 0.2.41 im Overlays-Menue
+        _more.addAction("Kurven benennen …", self.open_corner_name_dialog)  # Namen fuer Coach und Reports
         _more.addSeparator()
         _more.addAction("Beta-Feedback senden (Bug/Wunsch) …", self.open_beta_feedback)  # 0.2.33
         _more.addSeparator()
@@ -4620,7 +2358,7 @@ class Main(QMainWindow):
         _more.addAction("Aufzeichnung löschen", self.btn_clear.click)
         self.btn_more.setMenu(_more)
 
-        # 0.3.0.2: EIN Menue-Button statt fuenf einzelner Kopfleisten-Buttons.
+        # 0.3.0.2: EIN Menue-Button statt mehrerer einzelner Kopfleisten-Buttons.
         self.btn_menu = QToolButton()
         self.btn_menu.setText("Men\u00fc  \u25be")
         self.btn_menu.setPopupMode(QToolButton.InstantPopup)
@@ -4629,10 +2367,8 @@ class Main(QMainWindow):
         # 0.3.0.3: Ein per addMenu() eingebundenes QMenu zeigt seinen Titel,
         # nicht den Text des (unsichtbaren) QToolButton-Traegers. Ohne setTitle
         # haengen die Untermenues unbeschriftet im Menue (Nutzer-Report).
-        _ov.setTitle("Overlays")
         _coach.setTitle("Coach")
         _more.setTitle("Mehr")
-        _menu.addMenu(_ov)
         _menu.addMenu(_coach)
         _menu.addMenu(_more)
         _menu.addSeparator()
@@ -4723,12 +2459,6 @@ class Main(QMainWindow):
         self.dash_coach.setStyleSheet("font-size:14px;")
         dash_layout.addWidget(self.dash_coach, 1)
         self.tabs.addTab(dash_tab, "Dashboard")
-
-
-
-
-
-
 
 
         coach_tab = QWidget(); coach_layout = QVBoxLayout(coach_tab)
@@ -4905,7 +2635,6 @@ class Main(QMainWindow):
         self.btn_auto_bestlap.clicked.connect(self.toggle_auto_bestlap_export)
         self.btn_auto_switch.clicked.connect(self.toggle_auto_switch_recording)
         self.btn_live_log.clicked.connect(self.toggle_live_log)
-        self.btn_overlay.clicked.connect(self.toggle_overlay)
         self.setup_selector.currentTextChanged.connect(lambda _txt: self.refresh_dashboard())
         self.driver_profile_selector.currentTextChanged.connect(self.on_profile_changed)
         self.btn_profile_save.clicked.connect(self.save_current_hardware_profile)
@@ -4917,92 +2646,12 @@ class Main(QMainWindow):
         self.setup_windows_global_hotkeys()
         self.refresh_dashboard()
         self._tag_plain_containers()  # 0.2.2
-        # 0.3.1.0: Beim letzten Schliessen offene Overlays automatisch wieder
-        # oeffnen (Position/Groesse/Skalierung/Deckkraft stellt jedes Overlay
-        # selbst aus overlay_sizes.json wieder her).
-        QTimer.singleShot(0, self._restore_overlay_session)
-        # 0.4.4.1: Overlay-Sitzung (offen + Positionen) laufend sichern -
-        # alle 5 s, aber nur wenn sich etwas geaendert hat. So ueberlebt auch
-        # ein verschobenes Overlay einen Absturz/Update-Neustart.
-        self._overlay_session_sig = None
-        self._overlay_autosave = QTimer(self)
-        self._overlay_autosave.setInterval(5000)
-        self._overlay_autosave.timeout.connect(self._autosave_overlay_session)
-        self._overlay_autosave.start()
 
-    def _overlay_session_signature(self):
-        sig = []
-        for w in self.all_overlay_windows():
-            try:
-                sig.append((type(w).__name__, int(w.x()), int(w.y()), w.isVisible()))
-            except Exception:
-                pass
-        return sig
-
-    def _autosave_overlay_session(self):
-        try:
-            sig = self._overlay_session_signature()
-            if sig != getattr(self, "_overlay_session_sig", None):
-                _save_open_overlays(self.all_overlay_windows())
-                self._overlay_session_sig = sig
-        except Exception:
-            pass
-
-
-
-    def _restore_overlay_session(self):
-        """0.3.1.0: Beim letzten App-Schliessen offene Overlays automatisch
-        wieder oeffnen. Position/Groesse/Skalierung/Deckkraft stellt jedes
-        Overlay selbst wieder her (siehe _restore_overlay_size)."""
-        try:
-            d = _load_overlay_sizes()
-            names = d.get("open")
-            if not isinstance(names, list):
-                return
-            mapping = {
-                "OverlayWindow": self.toggle_overlay,
-                "LimitOverlayWindow": self.toggle_limit_overlay,
-                "BrakeTempOverlayWindow": self.toggle_brake_overlay,
-                "FuelOverlayWindow": self.toggle_fuel_overlay,
-                "PitOverlayWindow": self.toggle_pit_overlay,
-                "DeltaOverlayWindow": self.toggle_delta_overlay,
-                "GapLineOverlayWindow": self.toggle_gapline_overlay,
-                "DamageOverlayWindow": self.toggle_damage_overlay,
-                "OvertakeOverlayWindow": self.toggle_overtake_overlay,
-                "BlindSpotOverlayWindow": self.toggle_blindspot_overlay,
-                "CornerNameOverlayWindow": self.toggle_corner_name_overlay,
-            }
-            for n in names:
-                fn = mapping.get(n) if isinstance(n, str) else None
-                if fn is None:
-                    continue
-                try:
-                    fn()
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        # 0.4.2.0: "Nur VR"-Overlays nach der Wiederherstellung verstecken
-        # (sie sind nur in der VR sichtbar, werden aber gespiegelt).
-        try:
-            _vo = vr_overlay.vronly_classes(vr_overlay.load_config(VR_CONFIG_PATH))
-            for w in self.all_overlay_windows():
-                if type(w).__name__ in _vo:
-                    w.hide()
-        except Exception:
-            pass
-        # 0.4.0.0: VR-Tafel gemaess gespeicherter Konfiguration aktivieren
-        try:
-            if vr_overlay.load_config(VR_CONFIG_PATH).get("enabled"):
-                self.toggle_vr_overlay()
-        except Exception:
-            pass
-        self._sync_overlay_menu_checks()  # 0.3.2.0: Haken der wiederhergestellten Overlays setzen
 
     def fuel_calc_basis(self):
         """0.3.1.2/0.3.1.3: Basis fuer den Sprit-Rechner - Ø Verbrauch pro Runde und
         Ø Rundenzeit. Zuerst aus der aktuellen Sitzung (max. letzte 10 Runden,
-        wie das Sprit-Overlay: Sprit-Differenz an Rundenwechseln, Boxenrunden
+        Sprit-Differenz an Rundenwechseln, Boxenrunden
         ausgenommen; nur gueltige Runden zaehlen fuer die Zeit). Steht noch
         nichts aus der laufenden Sitzung zur Verfuegung, greift 0.3.1.3 auf die
         gespeicherte Verbrauchs-Historie zurueck (gleiche Strecke/Auto,
@@ -5740,17 +3389,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         self.status.setText(f"Hardware-Scan abgeschlossen: {len(names)} Einträge, Kategorie: {prof.get('detected_summary','')}")
         self.refresh_dashboard()
 
-    def cleanup_duplicate_overlays(self):
-        # Sicherheitsnetz: Es darf pro App nur ein Overlay-Fenster geben.
-        # Falls durch ältere Builds/Hotkey-Doppelung mehrere Top-Level-Overlays existieren,
-        # werden alle außer self.overlay_window geschlossen.
-        try:
-            for w in QApplication.topLevelWidgets():
-                if isinstance(w, OverlayWindow) and w is not self.overlay_window:
-                    w.close()
-                    w.deleteLater()
-        except Exception as e:
-            self.log.append(f"Overlay-Duplikat-Cleanup Hinweis: {e}")
 
     def _hint(self, text):
         lab = QLabel(text); lab.setObjectName("hint"); lab.setWordWrap(True)
@@ -5770,23 +3408,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         if b is not None and not b.isChecked():
             b.setChecked(True)
 
-    def toggle_corner_name_overlay(self):
-        # 0.2.37: Kurvennamen-Overlay (Mehr-Menue oder Hotkey 'Kurven-Namen-Overlay').
-        if self.corner_name_overlay_window is None:
-            self.corner_name_overlay_window = CornerNameOverlayWindow()
-            try:
-                self.corner_name_overlay_window.apply_overlay_style(getattr(self, "overlay_style", "transparent"))
-            except Exception:
-                pass
-        if self.corner_name_overlay_window.isVisible():
-            self.corner_name_overlay_window.hide()
-            self.log.append("Kurven-Namen-Overlay ausgeblendet.")
-        else:
-            self.update_corner_name_overlay(force=True)
-            self.corner_name_overlay_window.show()
-            self.corner_name_overlay_window.raise_()
-            self.log.append("Kurven-Namen-Overlay geoeffnet. Naechste Kurve mit Name und Distanz.")
-        self._sync_overlay_menu_checks()  # 0.3.2.0
 
     def open_corner_name_dialog(self):
         # 0.2.37: erkannte Kurven benennen; Namen landen je Strecke in corner_names.json.
@@ -5837,16 +3458,11 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             if save_corner_names(data):
                 self.log.append("Kurvennamen gespeichert (" + track + ") fuer " + str(len(names)) + " Kurve(n).")
                 self.status.setText("Kurvennamen gespeichert.")
-                self.update_corner_name_overlay(force=True)
 
     def _corner_track_key(self) -> str:
         s = self.last_live_sample or (self.samples[-1] if self.samples else None)
         return (getattr(s, "track", "") or "").strip()
 
-    def _corner_display_name(self, corner) -> str:
-        names = load_corner_names().get(getattr(self, "corner_track", ""), {})
-        v = str(names.get(str(corner.get("idx")), "") or "").strip()
-        return v if v else ("K" + str(corner.get("idx", "?")))
 
     def refresh_corner_list(self, rows):
         """0.2.37: nach einer abgeschlossenen Runde Kurven erkennen und pro Strecke cachen."""
@@ -5863,74 +3479,12 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             self.corner_track_len = track_m if track_m > 100.0 else 0.0
             self.log.append("Kurven erkannt (" + key + "): " + str(len(corners)) +
                             " - benennbar ueber Mehr > Kurven benennen ...")
-            self.update_corner_name_overlay()
         except Exception as e:
             try:
                 self.log.append("Kurven-Erkennung fehlgeschlagen: " + type(e).__name__ + ": " + str(e))
             except Exception:
                 pass
 
-    def update_corner_name_overlay(self, force=False):
-        # 0.2.37: naechste Kurve (Name, Richtung, Distanz) ins Overlay schreiben.
-        w = getattr(self, "corner_name_overlay_window", None)
-        if w is None or not (w.isVisible() or force):
-            return
-        corners = getattr(self, "corner_list", None) or []
-        track = self._corner_track_key()
-        if not corners or track != getattr(self, "corner_track", ""):
-            w.set_info(track, "-", "", None)
-            return
-        s = self.last_live_sample
-        if s is None:
-            w.set_info(track, "-", "", None)
-            return
-        cur = float(getattr(s, "lap_dist_m", -1.0) or 0.0)
-        if cur < 0:
-            w.set_info(track, "-", "", None)
-            return
-        tl = float(getattr(s, "track_length_m", 0.0) or 0.0)
-        if tl <= 0:
-            tl = float(getattr(self, "corner_track_len", 0.0) or 0.0)
-        # 0.2.38: Layout in der eingebauten Kurvennamen-Datenbank? -> echte Namen
-        layout_id = int(getattr(s, "layout_id", 0) or 0)
-        sections = CORNER_SECTIONS.get(layout_id) if layout_id else None
-        if sections:
-            cur_sec = None
-            for sec in sections:
-                if sec[0] <= cur <= sec[1]:
-                    cur_sec = sec
-                    break
-            nxt, nxt_d = None, None
-            for sec in sections:
-                d = float(sec[0]) - cur
-                if d < 0 and tl > 100.0:
-                    d += tl
-                if d < 0:
-                    continue
-                if sec[2] == "Start-Finish":
-                    continue
-                if nxt is None or d < nxt_d:
-                    nxt, nxt_d = sec[2], d
-            if cur_sec is not None and cur_sec[2] != "Start-Finish":
-                w.set_info(track, cur_sec[2], "", nxt_d)
-            elif nxt is not None:
-                w.set_info(track, nxt, "", nxt_d)
-            else:
-                w.set_info(track, "-", "", None)
-            return
-        best, best_d = None, None
-        for c in corners:
-            d = float(c.get("lap_dist_m", 0.0)) - cur
-            if d < -30.0 and tl > 100.0:
-                d += tl  # Kurve liegt hinter uns -> naechste Runde
-            if d < 15.0:
-                continue  # mitten in der Kurve -> die uebernaechste suchen
-            if best is None or d < best_d:
-                best, best_d = c, d
-        if best is None:
-            w.set_info(track, "-", "", None)
-            return
-        w.set_info(track, self._corner_display_name(best), best.get("dir", ""), best_d)
 
     def toggle_recording(self):
         if self.recording and getattr(self, "recording_paused", False):
@@ -6177,26 +3731,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         except Exception:
             pass
 
-    def _toggle_simple_overlay(self, attr, cls, name):
-        win = getattr(self, attr, None)
-        if win is None:
-            win = cls(); setattr(self, attr, win)
-            try:
-                win.apply_overlay_style(getattr(self, "overlay_style", "transparent"))
-            except Exception:
-                pass
-        if win.isVisible():
-            win.hide(); self.log.append(f"{name} ausgeblendet.")
-        else:
-            # 0.4.2.4: Auto-Sperre der Pit-Automatik beim manuellen Oeffnen
-            # aufheben, damit die Tafel wieder gespiegelt wird.
-            try:
-                win._pit_auto_hidden = False
-            except Exception:
-                pass
-            win.update_from_main(self); win.show(); win.raise_()
-            self.log.append(f"{name} geoeffnet.")
-        self._sync_overlay_menu_checks()  # 0.3.2.0: Haken im Menue nachziehen
 
     def update_sector_times(self, s):
         """0.4.9.0: echte Sektorzeiten des Spiels auswerten (S2 kommt kumuliert)."""
@@ -6226,8 +3760,7 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         self.sector_label.setText(txt)
 
     def update_brake_status(self):
-        """0.4.9.4: Bremstemperatur/-verschleiss auch ohne offenes Overlay im
-        Hauptfenster zeigen (der Verschleiss ist eine Schaetzung aus 0.4.9.2)."""
+        """0.4.9.4: Bremstemperatur/-verschleiss im Hauptfenster zeigen."""
         lab = getattr(self, "brake_status_label", None)
         if lab is None:
             return
@@ -6382,974 +3915,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         else:
             self.log.append("Kalibrierung nicht moeglich - erst ein paar Bremsungen fahren.")
 
-    def toggle_pit_overlay(self):
-        self._toggle_simple_overlay("pit_overlay_window", PitOverlayWindow, "Pit-Overlay")
-
-    def toggle_coach_strategy_overlay(self):  # 0.5.10
-        self._toggle_simple_overlay("coach_strategy_window", CoachStrategyWindow,
-                                    "Setup-Coach Strategie")
-
-    def toggle_delta_overlay(self):
-        self._toggle_simple_overlay("delta_overlay_window", DeltaOverlayWindow, "Delta-Overlay")
-
-    def toggle_gapline_overlay(self):
-        # 0.3.1.1: Abstand vorn/hinten in einer Zeile: 'V -1,234 <-> H +0,567'.
-        self._toggle_simple_overlay("gapline_overlay_window", GapLineOverlayWindow, "Abstand einzeilig")
-    def toggle_damage_overlay(self):
-        self._toggle_simple_overlay("damage_overlay_window", DamageOverlayWindow, "Schaden-Overlay")
-        self._sync_overlay_menu_checks()  # 0.3.2.0
-    def toggle_overtake_overlay(self):
-        self._toggle_simple_overlay("overtake_overlay_window", OvertakeOverlayWindow, "Überholalarm")
-
-    def toggle_blindspot_overlay(self):  # 0.5.9.13
-        self._toggle_simple_overlay("blindspot_overlay_window", BlindSpotOverlayWindow, "Toter-Winkel-Overlay")
-
-    def set_blindspot_flip(self, on):  # 0.5.9.13
-        on = bool(on)
-        win = getattr(self, "blindspot_overlay_window", None)
-        if win is not None:
-            win.set_flip(on)
-        try:
-            EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-            _atomic_write_json(BLINDSPOT_CONFIG_PATH, {"flip2": on})
-        except Exception:
-            pass
-        try:
-            self.status.setText("Toter Winkel: Seiten " + ("gespiegelt." if on else "normal."))
-        except Exception:
-            pass
-
-    def _vr_save_config(self, **updates):
-        """0.4.0.0: VR-Overlay-Konfiguration (aktiv/Rahmen/Regler) merken.
-        0.4.0.4: gibt die neu geladene Konfiguration zurueck und verifiziert
-        jeden Wert - schlug das Speichern fehl, steht eine Warnung im Log
-        (frueher verschluckte save_config Fehler stillschweigend)."""
-        try:
-            newcfg = vr_overlay.save_config(VR_CONFIG_PATH, updates)
-        except Exception as e:
-            try:
-                self.log.append(f"VR-WARNUNG: Konfiguration nicht speicherbar: {e}")
-            except Exception:
-                pass
-            return None
-        try:
-            for k, v in updates.items():
-                if newcfg.get(k) != v:
-                    self.log.append(f"VR-WARNUNG: '{k}' konnte nicht gespeichert werden (gespeichert: {newcfg.get(k)!r}, erwartet: {v!r}).")
-        except Exception:
-            pass
-        return newcfg
-
-    def _vr_show_frame(self):
-        try:
-            return bool(vr_overlay.load_config(VR_CONFIG_PATH).get("show_frame", True))
-        except Exception:
-            return True
-
-    def toggle_vr_overlay(self):  # 0.4.0.0
-        """VR-Spiegel an/aus (PBVR v3): legt das Shared Memory an bzw. gibt
-        es frei. Jedes Overlay wird als EIGENE Tafel mit eigener Pose
-        (Position, Abstand, Kippung) in die VR geschrieben. Die DLL im Spiel zeigt
-        ohne PitBoss ihr Testmuster (wandernder Balken), mit PitBoss die
-        gespiegelten Desktop-Overlays. Kein eigenes Fenster - der Haken im
-        Menue spiegelt nur den Zustand des Spiegels."""
-        if self.vr_board is None:
-            b = vr_overlay.VRMirror(vr_overlay.load_config(VR_CONFIG_PATH))
-            if not b.start():
-                self.log.append("VR-Overlay: Shared Memory konnte nicht angelegt werden - VR-Spiegel nicht verfuegbar.")
-                return
-            self.vr_board = b
-            # 0.4.2.1: EIGENER Takt fuer den Spiegel. Bis 0.4.2.0 hing der
-            # Spiegel-Tick an der Telemetrie-Kette (live_tick -> refresh_
-            # overlay) - war RaceRoom nicht lesbar (Hauptmenue/keine
-            # Session) oder stand das Auto, wurde NIE in das Shared Memory
-            # geschrieben und die DLL zeigte nur ihr Testmuster. Der
-            # Spiegel laeuft jetzt unabhaengig davon in jedem Zustand.
-            try:
-                t = getattr(self, "_vr_mirror_timer", None)
-                if t is not None:
-                    try:
-                        t.stop(); t.deleteLater()
-                    except Exception:
-                        pass
-                self._vr_mirror_timer = QTimer(self)
-                self._vr_mirror_timer.setInterval(50)
-                self._vr_mirror_timer.timeout.connect(self._vr_mirror_tick)
-                self._vr_mirror_timer.start()
-            except Exception as e:
-                self.log.append(f"VR-WARNUNG: Spiegel-Takt konnte nicht gestartet werden ({type(e).__name__}: {e}).")
-            self._vr_save_config(enabled=True)
-            self.log.append(f"VR-Overlay aktiv: Jedes Overlay ist jetzt eine eigene Tafel in der VR (eigene Position, eigener Abstand, eigene Kippung). Aenderungen wirken sofort (max. 10 Bilder/s).")
-        else:
-            self.vr_board.stop()
-            self.vr_board = None
-            try:  # 0.4.2.1: Spiegel-Takt stoppen
-                t = getattr(self, "_vr_mirror_timer", None)
-                if t is not None:
-                    t.stop(); t.deleteLater()
-                    self._vr_mirror_timer = None
-            except Exception:
-                pass
-            self._vr_save_config(enabled=False)
-            self.log.append("VR-Overlay gestoppt - im Spiel ist wieder das Testmuster der DLL zu sehen.")
-        self._sync_overlay_menu_checks()
-
-    def set_vr_frame_visible(self, on=None):  # 0.4.0.3: defensiv
-        """Leinwand-Rahmen des VR-Spiegels ein/aus (zeigt, was in der VR
-        sichtbar ist; abschaltbar, damit die Tafel unauffaellig bleibt).
-        on=None (z. B. bei fehlendem Signal-Argument): Zustand umkehren."""
-        if on is None:
-            on = not self._vr_show_frame()
-        on = bool(on)
-        self._vr_save_config(show_frame=on)
-        try:
-            gespeichert = bool(vr_overlay.load_config(VR_CONFIG_PATH).get("show_frame", True))
-        except Exception:
-            gespeichert = on
-        b = getattr(self, "vr_board", None)
-        if b is not None:
-            b.show_frame = gespeichert
-            b._last = 0.0  # 0.4.0.4: sofort ein frisches Bild erzwingen
-        try:
-            if gespeichert != on:
-                self.log.append(f"VR-WARNUNG: Rahmen-Umschalten wurde nicht gespeichert (gespeichert: {gespeichert}, erwartet: {on}).")
-                # 0.4.0.7: Menue-Haken auf den tatsaechlich gespeicherten
-                # Zustand zuruecksetzen, sonst bleibt er scheinbar "an".
-                act = getattr(self, "act_vr_frame", None)
-                if act is not None:
-                    act.blockSignals(True); act.setChecked(gespeichert); act.blockSignals(False)
-            self.log.append("VR: Leinwand-Rahmen laut Konfiguration " + ("sichtbar." if gespeichert else "ausgeblendet.") + " Das naechste Spiegel-Bild folgt sofort.")
-        except Exception:
-            pass
-        try:
-            self.status.setText("VR: Leinwand-Rahmen " + ("sichtbar." if on else "ausgeblendet."))
-        except Exception:
-            pass
-
-    def set_vr_debug(self, on=None):  # 0.4.0.4
-        """VR-Diagnose an/aus: Magenta-Rahmen auf der VR-Tafel (sicht man ihn
-        in der Brille, kommt das PitBoss-Bild an - sieht man ihn nicht,
-        zeigt die Brille etwas anderes, z. B. das Testmuster der DLL) plus
-        alle 5 s eine Zeile mit den Spiegel-Fakten im Live-Log."""
-        if on is None:
-            try:
-                on = not bool(vr_overlay.load_config(VR_CONFIG_PATH).get("vr_debug", False))
-            except Exception:
-                on = True
-        on = bool(on)
-        self._vr_save_config(vr_debug=on)
-        try:
-            if on:
-                # 0.4.0.6: Das System-Log ist standardmaessig ausgeblendet -
-                # bei aktiver Diagnose automatisch einblenden, sonst sucht
-                # man die VR-Spiegel-Zeilen vergebens.
-                self.log.setVisible(True)
-                if getattr(self, "log_label", None) is not None:
-                    self.log_label.setVisible(True)
-            if on:
-                self.log.append("VR-Diagnose aktiv: Magenta-Rahmen auf der Tafel; Spiegel-Fakten alle 5 s im Live-Log. Sichtbar in der VR = PitBoss-Bild kommt an.")
-            else:
-                self.log.append("VR-Diagnose aus.")
-        except Exception:
-            pass
-
-    # 0.4.1.0: Anordnen-Modus - Overlays blind (ohne Monitor) per Tastendruck
-    # in der VR verschieben. Waehrend der Fahrt ueberdeckt das Spiel bzw. der
-    # Virtual-Desktop-Spiegel den Desktop; die Overlay-Fenster sind am Monitor
-    # dann nicht zu greifen. Der Modus markiert das ausgewaehlte Overlay in
-    # der VR mit einem Tuerkis-Rahmen; Pfeiltasten verschieben es (Shift =
-    # Feinschritt), Strg+Alt+Plus/Minus aendert die Groesse, Leertaste waehlt das
-    # naechste Overlay, der Anordnen-Hotkey (Standard F4) beendet den Modus.
-    # 0.4.2.3: Alle Justage-Tasten nur mit gehaltenem Strg+Alt (Kamera!).
-
-    def vr_arrange_targets(self):
-        out = []
-        try:
-            _vronly = vr_overlay.vronly_classes(vr_overlay.load_config(VR_CONFIG_PATH))
-        except Exception:
-            _vronly = set()
-        for w in self.all_overlay_windows():
-            try:
-                # 0.4.2.0: "nur VR"-Overlays sind am Monitor versteckt,
-                # koennen im Anordnen-Modus aber trotzdem bearbeitet werden.
-                if w.frameGeometry().width() > 0 and (
-                        w.isVisible() or type(w).__name__ in _vronly):
-                    out.append(w)
-            except Exception:
-                pass
-        return out
-
-    def vr_arrange_selected(self):
-        if not getattr(self, "_vr_arrange", False):
-            return None
-        ws = self.vr_arrange_targets()
-        if not ws:
-            return None
-        idx = int(getattr(self, "_vr_arrange_idx", 0)) % len(ws)
-        return ws[idx]
-
-    def vr_arrange_label(self, w):
-        for attr, (label, _slot) in (getattr(self, "_ov_toggle_slots", {}) or {}).items():
-            if getattr(self, attr, None) is w:
-                return label
-        return type(w).__name__
-
-    def vr_arrange_move(self, dx, dy):
-        w = self.vr_arrange_selected()
-        if w is None:
-            return
-        try:
-            scr = QApplication.primaryScreen().availableGeometry()
-            nx = max(scr.left(), min(int(w.x() + dx), scr.right() - w.width()))
-            ny = max(scr.top(), min(int(w.y() + dy), scr.bottom() - w.height()))
-            w.move(nx, ny)
-        except Exception:
-            pass
-
-    def vr_arrange_scale(self, d):
-        w = self.vr_arrange_selected()
-        if w is None or not hasattr(w, "set_ui_scale"):
-            return
-        try:
-            w.set_ui_scale(max(0.3, min(3.0, float(getattr(w, "ov_scale", 1.0)) + d)))
-        except Exception:
-            pass
-
-    def vr_arrange_select(self, idx):
-        """0.4.2.2: Overlay per Nummer auswaehlen (Strg+Alt+1..9). Startet den
-        Anordnen-Modus, falls er noch nicht laeuft; danach gelten die bekannten
-        Anordnen-Tasten (Pfeile, Groesse, Abstand, Kippen) fuer das gewaehlte
-        Overlay. Die Nummern folgen der Reihenfolge im Overlays-Menue."""
-        try:
-            ws = self.vr_arrange_targets()
-            idx = int(idx)
-            if not ws or idx < 0 or idx >= len(ws):
-                return
-            if not getattr(self, "_vr_arrange", False):
-                self.toggle_vr_arrange(True)
-            self._vr_arrange_idx = idx
-            try:
-                self.log.append(f"VR-Anordnen: Overlay {idx + 1} von {len(ws)} ausgewählt ({self.vr_arrange_label(ws[idx])}).")
-            except Exception:
-                pass
-        except Exception:
-            pass
-
-    def vr_arrange_next(self):
-        ws = self.vr_arrange_targets()
-        if not ws:
-            return
-        self._vr_arrange_idx = (int(getattr(self, "_vr_arrange_idx", 0)) + 1) % len(ws)
-
-    def vr_depth_step(self, attr, d):  # 0.4.1.1: Abstand eines Overlays in der VR
-        """0.4.1.1: Per-Overlay-Abstand in der VR (nah = groesser, fern =
-        kleiner). Gespeichert in vr_overlay.json als vr_depth-Map
-        {Klassenname: Faktor 0.5..2.0}; der Spiegel skaliert das Overlay
-        um seine Mitte."""
-        w = getattr(self, attr, None)
-        if w is None:
-            return
-        try:
-            cfg = vr_overlay.load_config(VR_CONFIG_PATH)
-            m = dict(cfg.get("vr_depth", {}) or {})
-            k = type(w).__name__
-            m[k] = round(max(0.5, min(2.0, float(m.get(k, 1.0)) + float(d))), 2)
-            self._vr_save_config(vr_depth=m)
-        except Exception:
-            pass
-
-    def vr_arrange_depth(self, d):
-        """0.4.1.1: Abstand des im Anordnen-Modus ausgewaehlten Overlays."""
-        w = self.vr_arrange_selected()
-        if w is None:
-            return
-        try:
-            cfg = vr_overlay.load_config(VR_CONFIG_PATH)
-            m = dict(cfg.get("vr_depth", {}) or {})
-            k = type(w).__name__
-            m[k] = round(max(0.5, min(2.0, float(m.get(k, 1.0)) + float(d))), 2)
-            self._vr_save_config(vr_depth=m)
-        except Exception:
-            pass
-
-    def set_overlay_mode(self, attr, mode):  # 0.4.2.0: Monitor/VR-Trennung
-        """Anzeige-Modus eines Overlays: 'both', 'monitor' oder 'vr'.
-        'vr' (nur VR) versteckt das Fenster am Monitor - gespiegelt wird es
-        trotzdem, weil grab() auch unsichtbare Fenster rendert."""
-        w = getattr(self, attr, None)
-        if w is None:
-            return
-        mode = mode if mode in ("both", "monitor", "vr") else "both"
-        try:
-            cfg = vr_overlay.load_config(VR_CONFIG_PATH)
-            cls = type(w).__name__
-            hd = set(x for x in (cfg.get("vr_hidden", []) or []) if isinstance(x, str))
-            vo = set(x for x in (cfg.get("vr_vronly", []) or []) if isinstance(x, str))
-            hd.discard(cls)
-            vo.discard(cls)
-            if mode == "monitor":
-                hd.add(cls)
-            elif mode == "vr":
-                vo.add(cls)
-            self._vr_save_config(vr_hidden=sorted(hd), vr_vronly=sorted(vo))
-        except Exception:
-            pass
-        try:
-            if mode == "vr":
-                w.hide()
-            elif not w.isVisible():
-                w.show()
-        except Exception:
-            pass
-        self._sync_overlay_menu_checks()
-
-    def vr_tilt_step(self, attr, dp, dy):  # 0.4.2.0: Kippung je Overlay
-        """Kippung eines Overlays in Grad aendern (dp = vertikal/pitch,
-        dy = horizontal/yaw; Bereich +-60 Grad). Gespeichert in
-        vr_overlay.json als vr_tilt {Klassenname: [pitch_deg, yaw_deg]}."""
-        w = getattr(self, attr, None)
-        if w is None:
-            return
-        try:
-            cfg = vr_overlay.load_config(VR_CONFIG_PATH)
-            m = dict(cfg.get("vr_tilt", {}) or {})
-            k = type(w).__name__
-            t = list(m.get(k, (0.0, 0.0)) or (0.0, 0.0))
-            while len(t) < 2:
-                t.append(0.0)
-            t[0] = round(max(-60.0, min(60.0, float(t[0]) + float(dp))), 1)
-            t[1] = round(max(-60.0, min(60.0, float(t[1]) + float(dy))), 1)
-            m[k] = t
-            self._vr_save_config(vr_tilt=m)
-        except Exception:
-            pass
-
-    def vr_arrange_tilt(self, dp, dy):
-        """0.4.2.0: Kippung des im Anordnen-Modus ausgewaehlten Overlays
-        (Tasten: OE/Raute = vertikal, Komma/Punkt = horizontal)."""
-        w = self.vr_arrange_selected()
-        if w is None:
-            return
-        for attr, _ in (getattr(self, "_ov_toggle_slots", {}) or {}).items():
-            if getattr(self, attr, None) is w:
-                self.vr_tilt_step(attr, dp, dy)
-                return
-
-    def vr_recenter(self):
-        """0.4.4.4: Alle VR-Tafeln vor die aktuelle Blickrichtung richten.
-        Nach einer VR-Neuzentrierung (Virtual Desktop) bleiben die Tafeln
-        sonst raumfest stehen und mussten einzeln verschoben werden. Der
-        VR-Layer verankert alle Slot-Posen neu auf die Kopf-Pose des
-        naechsten Frames: Gierwinkel + X/Z-Position folgen der Blickrichtung,
-        Hoehe, Abstaende und Kippungen bleiben, wie eingestellt."""
-        b = getattr(self, "vr_board", None)
-        if b is None:
-            try:
-                self.log.append("VR-Ausrichtung: VR-Spiegel ist nicht aktiv.")
-            except Exception:
-                pass
-            return
-        try:
-            if b.request_recenter():
-                self.log.append("VR-Ausrichtung: Tafeln werden vor die aktuelle Blickrichtung gesetzt (Höhe und Abstände bleiben).")
-            else:
-                self.log.append("VR-Ausrichtung: Shared Memory nicht offen - VR-Overlay einschalten und erneut versuchen.")
-        except Exception as e:
-            try:
-                self.log.append(f"VR-Ausrichtung fehlgeschlagen: {e}")
-            except Exception:
-                pass
-
-    def vr_recenter_hotkey(self):
-        # 0.4.4.4: Standard F2, gegen Tastendruck-Doppelung gesichert.
-        now = datetime.now().timestamp()
-        if now - getattr(self, "last_vr_recenter_ts", 0.0) < 0.8:
-            return
-        self.last_vr_recenter_ts = now
-        self.vr_recenter()
-
-    def toggle_vr_arrange(self, on=None):
-        if on is None:
-            on = not bool(getattr(self, "_vr_arrange", False))
-        on = bool(on)
-        self._vr_arrange = on
-        self._vr_arrange_idx = 0
-        act = getattr(self, "act_vr_arrange", None)
-        if act is not None and bool(act.isChecked()) != on:
-            try:
-                act.blockSignals(True); act.setChecked(on); act.blockSignals(False)
-            except Exception:
-                pass
-        try:
-            if on:
-                self.log.append("VR-Anordnen aktiv: Strg+Alt+Pfeile = verschieben (zusaetzlich Shift = fein), Strg+Alt+Plus/Minus = Groesse, Strg+Alt+Ü = näher, Strg+Alt+Ä = weiter weg, Strg+Alt+Ö/Raute = vertikal kippen, Strg+Alt+Komma/Punkt = horizontal kippen, Strg+Alt+Leertaste = naechstes Overlay, Strg+Alt+1..9 = Overlay direkt auswählen, " + str(self.hotkey_config.get("vr_arrange", "F4")) + " = Modus aus.")
-            else:
-                self.log.append("VR-Anordnen aus.")
-        except Exception:
-            pass
-
-    def open_overlay_manager(self):  # 0.4.0.7
-        """Dauerhaftes Verwaltungsfenster fuer alle Overlays. Das Overlays-
-        Menue ist ein Popup und schliesst sich, sobald ein Klick ein neues
-        Overlay-Fenster oeffnet (Fokuswechsel schliesst Popups). Dieses
-        Fenster ist ein normales, nicht-modales Fenster: Es bleibt offen,
-        bis man es selbst schliesst - alle Haken wirken sofort und bleiben
-        mit dem Menue synchron (auch Hotkeys und Menue aendern die Haken
-        hier mit)."""
-        dlg = getattr(self, "_ov_mgr", None)
-        if dlg is not None:
-            try:
-                dlg.show(); dlg.raise_(); dlg.activateWindow()
-                return
-            except Exception:
-                self._ov_mgr = None
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Overlays verwalten")
-        dlg.setModal(False)
-        lay = QVBoxLayout(dlg)
-        hint = QLabel("Haken setzen oder entfernen - dieses Fenster bleibt offen, bis du es selbst schließt. Änderungen wirken sofort (auch in der VR).\nModus je Overlay: Beide / Monitor / VR. Position, Größe, Abstand und Kippung stellst du über die Anordnen-Tasten ein (F4 bzw. Strg+Alt+…).")
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color:#888;")
-        lay.addWidget(hint)
-
-        def _mk(label, slot, act):
-            cb = QCheckBox(label)
-            if act is not None:
-                cb.setChecked(bool(act.isChecked()))
-                def _from_menu(checked, cb=cb):
-                    cb.blockSignals(True); cb.setChecked(bool(checked)); cb.blockSignals(False)
-                act.toggled.connect(_from_menu)
-            cb.toggled.connect(slot)
-            lay.addWidget(cb)
-
-        for attr, (label, slot) in (getattr(self, "_ov_toggle_slots", {}) or {}).items():
-            _mk(label, slot, self._ov_toggle_acts.get(attr))
-        # 0.4.1.0: Position & Groesse je Overlay - am Monitor bedienbar, auch
-        # wenn das Spiel den Desktop ueberdeckt; wirkt sofort in der VR.
-        # 0.4.2.8: Justage-Buttons entfernt (Marcel-Wunsch) - alles per
-        # Anordnen-Hotkeys; hier bleibt nur der Anzeige-Modus je Overlay.
-        pos_sep = QLabel("Anzeige-Modus je Overlay (Beide / Monitor / VR)")
-        pos_sep.setStyleSheet("color:#888;font-weight:bold;")
-        lay.addWidget(pos_sep)
-
-        for attr, (label, _slot) in (getattr(self, "_ov_toggle_slots", {}) or {}).items():
-            row = QHBoxLayout()
-            row.addWidget(QLabel(label))
-            # 0.4.2.0: Anzeige-Modus je Overlay - Beide / nur Monitor / nur VR
-            combo = QComboBox()
-            combo.addItems(("Beide", "Monitor", "VR"))
-            try:
-                _w0 = getattr(self, attr, None)
-                combo.setCurrentIndex({"both": 0, "monitor": 1, "vr": 2}[
-                    vr_overlay.mode_of(vr_overlay.load_config(VR_CONFIG_PATH),
-                                       type(_w0).__name__) if _w0 is not None else "both"])
-            except Exception:
-                combo.setCurrentIndex(0)
-            combo.setToolTip("Beide = Monitor + VR, Monitor = nur am Desktop,\nVR = nur in der Brille (am Monitor unsichtbar)")
-            combo.currentIndexChanged.connect(
-                lambda idx, a=attr: self.set_overlay_mode(a, ("both", "monitor", "vr")[idx]))
-            row.addWidget(combo)
-            row.addStretch(1)
-            lay.addLayout(row)
-        sep = QLabel("VR-Spiegel")
-        sep.setStyleSheet("color:#888;font-weight:bold;")
-        lay.addWidget(sep)
-        for label, act, slot in (
-            ("VR-Overlay (Monitor 1:1)", getattr(self, "act_vr_overlay", None), self.toggle_vr_overlay),
-            ("VR: Leinwand-Rahmen zeigen", getattr(self, "act_vr_frame", None), self.set_vr_frame_visible),
-            ("VR: Diagnose anzeigen", getattr(self, "act_vr_debug", None), self.set_vr_debug),
-            ("VR: Overlays anordnen", getattr(self, "act_vr_arrange", None), self.toggle_vr_arrange),
-        ):
-            _mk(label, slot, act)
-        bb = QDialogButtonBox(QDialogButtonBox.Close)
-        bb.clicked.connect(lambda _b=None: dlg.close())
-        lay.addWidget(bb)
-        dlg.finished.connect(lambda _r=None: setattr(self, "_ov_mgr", None))
-        self._ov_mgr = dlg
-        dlg.resize(360, 520)
-        dlg.show(); dlg.raise_(); dlg.activateWindow()
-
-    def open_vr_settings(self):  # 0.4.0.0
-        """Justage-Dialog: VR-Regler fuer Groesse, Hoehe, Abstand und
-        Deckkraft der Tafel in der Brille. Aenderungen wirken sofort
-        (ab dem naechsten Spiegel-Bild) und werden gespeichert."""
-        cfg = vr_overlay.load_config(VR_CONFIG_PATH)
-        dlg = QDialog(self)
-        dlg.setWindowTitle("VR-Overlay: Einstellungen")
-        lay = QVBoxLayout(dlg)
-        hint = QLabel("Die VR-Tafel spiegelt den Monitor 1:1. Hier stellst du ein, wie sie in der Brille sitzt.\nAenderungen wirken sofort und werden gespeichert.")
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
-
-        def _row(label, lo, hi, val, fmt):
-            row = QHBoxLayout()
-            lab = QLabel(label)
-            lab.setMinimumWidth(110)
-            val_lbl = QLabel(fmt(val))
-            val_lbl.setMinimumWidth(52)
-            sl = QSlider(Qt.Horizontal)
-            sl.setRange(lo, hi)
-            sl.setValue(int(val))
-            row.addWidget(lab)
-            row.addWidget(sl, 1)
-            row.addWidget(val_lbl)
-            lay.addLayout(row)
-            return sl, val_lbl, fmt
-
-        w_sl, w_lbl, w_fmt = _row("Breite", 8, 30, round(float(cfg.get("vr_width_m", 1.6)) * 10), lambda v: f"{v/10:.1f} m")
-        h_sl, h_lbl, h_fmt = _row("Höhe", -5, 15, round(float(cfg.get("vr_height_m", 0.35)) * 10), lambda v: f"{v/10:.1f} m")
-        d_sl, d_lbl, d_fmt = _row("Abstand", 6, 30, round(float(cfg.get("vr_dist_m", 1.2)) * 10), lambda v: f"{v/10:.1f} m")
-        o_sl, o_lbl, o_fmt = _row("Deckkraft", 30, 100, int(cfg.get("vr_opacity", 100)), lambda v: f"{v} %")
-        bd_sl, bd_lbl, bd_fmt = _row("Hintergrund", 0, 100, int(cfg.get("vr_backdrop", 60)), lambda v: f"{v} %")
-        z_sl, z_lbl, z_fmt = _row("Zoom (VR-Lesbarkeit)", 100, 400, round(float(cfg.get("vr_zoom", 1.0)) * 100), lambda v: f"{v} %")
-        g_sl, g_lbl, g_fmt = _row("Overlay-Deckkraft (VR)", 0, 100, int(cfg.get("vr_gain", 100)), lambda v: f"{v} %")
-
-        def _changed(_v=None):
-            self._vr_save_config(vr_width_m=w_sl.value() / 10.0,
-                                 vr_height_m=h_sl.value() / 10.0,
-                                 vr_dist_m=d_sl.value() / 10.0,
-                                 vr_opacity=o_sl.value(),
-                                 vr_backdrop=bd_sl.value(),
-                                 vr_zoom=z_sl.value() / 100.0,
-                                 vr_gain=g_sl.value())
-            w_lbl.setText(w_fmt(w_sl.value()))
-            h_lbl.setText(h_fmt(h_sl.value()))
-            d_lbl.setText(d_fmt(d_sl.value()))
-            o_lbl.setText(o_fmt(o_sl.value()))
-            bd_lbl.setText(bd_fmt(bd_sl.value()))
-            z_lbl.setText(z_fmt(z_sl.value()))
-            g_lbl.setText(g_fmt(g_sl.value()))
-            b = getattr(self, "vr_board", None)
-            if b is not None:
-                b.update_pose(vr_overlay.load_config(VR_CONFIG_PATH))
-                b._last = 0.0  # 0.4.0.4: sofort ein frisches Bild erzwingen
-
-        w_sl.valueChanged.connect(_changed)
-        h_sl.valueChanged.connect(_changed)
-        d_sl.valueChanged.connect(_changed)
-        o_sl.valueChanged.connect(_changed)
-        bd_sl.valueChanged.connect(_changed)
-        z_sl.valueChanged.connect(_changed)
-        g_sl.valueChanged.connect(_changed)
-
-        hint2 = QLabel("Tipp: Jedes Overlay hat im Rechtsklick-Menue einen Haken \"In VR zeigen\".\n\"Hintergrund\" legt einen dunklen Bereich hinter jedes Overlay in der VR (0 = aus).\n\"Overlay-Deckkraft\" macht die Overlay-Hintergruende NUR in der VR deckender (100 % = voll deckend) -\nam Monitor aendert sich nichts.")
-        hint2.setStyleSheet("color: #888;")
-        lay.addWidget(hint2)
-        bb = QDialogButtonBox(QDialogButtonBox.Ok)
-        bb.accepted.connect(dlg.accept)
-        lay.addWidget(bb)
-        dlg.resize(430, 300)
-        dlg.exec()
-
-    def _vr_mirror_tick(self):  # 0.4.2.0: Jedes Overlay = eigene VR-Tafel (PBVR v3)
-        """Je Overlay ein eigenes Bild mit eigener Pose in das PBVR-v3-Shared-
-        Memory schreiben: eigene Position, eigener Abstand (Tiefe), eigene
-        Kippung - wie OpenKneeboard. Die Diagnose-Tafel (Rahmen/Magenta/
-        Fakten) ist ein zusaetzlicher Slot mit der Pose des virtuellen
-        Bildschirms. grab() rendert auch versteckte Fenster, deshalb
-        funktionieren "nur VR"-Overlays am Monitor unsichtbar."""
-        import time as _t
-        b = getattr(self, "vr_board", None)
-        if b is None:
-            return
-        now = _t.monotonic()
-        if b.too_soon(now):
-            return
-        scr = QApplication.primaryScreen().geometry()
-        cw, ch, s = vr_overlay.canvas_size(scr.width(), scr.height())
-        cfg = vr_overlay.load_config(VR_CONFIG_PATH)
-        vronly = vr_overlay.vronly_classes(cfg)
-        show_frame = bool(cfg.get("show_frame", True))
-        backdrop = min(100, max(0, int(cfg.get("vr_backdrop", 60))))
-        z = max(1.0, float(cfg.get("vr_zoom", 1.0)))  # 0.4.0.9: VR-Zoom
-        # 0.4.0.10: Overlay-Deckkraft NUR im VR-Grab anheben - der Monitor
-        # bleibt unveraendert, grab() zeichnet abseits des Bildschirms.
-        gain = min(100, max(0, int(cfg.get("vr_gain", 100))))
-        debug = bool(cfg.get("vr_debug", False))  # 0.4.0.4
-        boardW, boardH, _, boardY, boardZ, _, _ = vr_overlay.board_pose(cfg, cw, ch)
-        sel = self.vr_arrange_selected() if getattr(self, "_vr_arrange", False) else None
-        slots = []
-        drawn, skipped = 0, 0  # 0.4.0.4: Diagnose-Zaehler
-        for w in self.all_overlay_windows():
-            try:
-                cls = type(w).__name__
-                mode = vr_overlay.mode_of(cfg, cls)
-                if mode == "monitor":
-                    skipped += 1
-                    continue
-                # 0.4.2.4: Von der Boxengassen-Automatik geschlossene Pit-Tafel
-                # bleibt auch im "Nur VR"-Modus unsichtbar.
-                if getattr(w, "_pit_auto_hidden", False):
-                    skipped += 1
-                    continue
-                # "nur VR" (Modus VR): Fenster ist am Monitor versteckt,
-                # wird hier aber trotzdem gespiegelt (grab rendert hidden).
-                if not w.isVisible() and mode != "vr":
-                    skipped += 1
-                    continue
-                g = w.frameGeometry()
-                if g.width() <= 0 or g.height() <= 0:
-                    skipped += 1
-                    continue
-                # 0.4.1.1: Abstands-Faktor (nah = groesser und naeher)
-                df = vr_overlay.depth_from_config(cfg, cls)
-                zw = max(1, int(round(g.width() * s * z * df)))
-                zh = max(1, int(round(g.height() * s * z * df)))
-                # Mittelpunkt des (skalierten) Overlays in Leinwand-Pixeln
-                mx = (g.x() - scr.x()) * s * z + (g.width() * s * z) / 2.0
-                my = (g.y() - scr.y()) * s * z + (g.height() * s * z) / 2.0
-                img = QImage(zw, zh, QImage.Format_ARGB32_Premultiplied)
-                img.fill(Qt.transparent)
-                p = QPainter(img)
-                # 0.4.0.3: dunkler Hintergrund hinter dem Overlay
-                if backdrop > 0:
-                    p.fillRect(0, 0, zw, zh,
-                               QColor(8, 8, 10, int(255 * backdrop / 100)))
-                # 0.4.0.10: Hintergrund-Alpha nur fuer den VR-Grab anheben
-                try:
-                    _ovbase = max(0.0, min(1.0, float(getattr(w, "ov_opacity", 0.0))))
-                except Exception:
-                    _ovbase = 0.0
-                w.ov_opacity = max(0.0, min(1.0, _ovbase + (1.0 - _ovbase) * (gain / 100.0)))
-                grabbed = w.grab().toImage()
-                w.ov_opacity = _ovbase
-                if grabbed.width() != zw or grabbed.height() != zh:
-                    grabbed = grabbed.scaled(zw, zh,
-                                             Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-                p.setOpacity(getattr(b, "opacity", 1.0))
-                p.drawImage(0, 0, grabbed)
-                p.setOpacity(1.0)
-                if w is sel:  # 0.4.1.0: Auswahl-Markierung im Anordnen-Modus
-                    p.setBrush(Qt.NoBrush)
-                    p.setPen(QPen(QColor(0, 229, 255, 240), 5))
-                    p.drawRect(2, 2, zw - 5, zh - 5)
-                    p.setPen(QColor(0, 229, 255, 240))
-                    _afont = QFont("Segoe UI")
-                    _afont.setPixelSize(max(12, zh // 12))
-                    p.setFont(_afont)
-                    p.drawText(8, zh - 8, "Anordnen: " + self.vr_arrange_label(w))
-                p.end()
-                # Pixel sauber abholen (Stride-Padding abfangen)
-                ptr = img.constBits()
-                bpl = img.bytesPerLine()
-                if bpl == zw * 4:
-                    px = bytes(ptr)[:zw * zh * 4]
-                else:
-                    px = b"".join(bytes(ptr[y * bpl:(y + 1) * bpl]) for y in range(zh))
-                # 0.4.2.0: Pose je Overlay (Position + Tiefe + Kippung)
-                quad_w, _, pos_x, pos_y, _, _, _ = vr_overlay.overlay_pose(
-                    cfg, cw, ch, mx, my, zw, zh)
-                quad_h = quad_w * float(zh) / max(1.0, float(zw))
-                pitch, yaw = vr_overlay.tilt_from_config(cfg, cls)
-                slots.append({"w": zw, "h": zh, "pixels": px,
-                              "quadW": quad_w, "quadH": quad_h,
-                              "posX": pos_x, "posY": pos_y, "posZ": boardZ / df,
-                              "pitch": pitch, "yaw": yaw})
-                drawn += 1
-            except Exception:
-                continue
-        # Slot-Deckel: die DLL nimmt max. 16 Tafeln; die Diagnose-Tafel
-        # braucht noch einen Platz.
-        if len(slots) >= vr_overlay.MAX_SLOTS:
-            slots = slots[:vr_overlay.MAX_SLOTS - 1]
-        # Diagnose-Tafel (virtueller Bildschirm): Rahmen + Magenta + Fakten
-        if show_frame or debug or sel is not None:
-            canvas = getattr(self, "_vr_canvas", None)
-            if canvas is None or canvas.width() != cw or canvas.height() != ch:
-                canvas = QImage(cw, ch, QImage.Format_ARGB32_Premultiplied)
-                self._vr_canvas = canvas
-            canvas.fill(Qt.transparent)
-            p = QPainter(canvas)
-            p.setOpacity(1.0)
-            if show_frame:
-                p.setPen(QPen(QColor(208, 208, 208, 170), 3, Qt.DashLine))
-                p.drawRect(0, 0, cw - 1, ch - 1)
-            if debug:  # 0.4.0.4: Magenta-Marker + Fakten auf die Tafel
-                p.setPen(QPen(QColor(255, 0, 255, 220), 6, Qt.DashLine))
-                p.drawRect(8, 8, cw - 17, ch - 17)
-                dfont = QFont("Segoe UI")
-                dfont.setPixelSize(max(18, ch // 45))
-                p.setFont(dfont)
-                fm = QFontMetricsF(dfont)
-                zeile1 = "PitBoss {v}: Rahmen {fr}, Hintergrund {bd} %, Overlay-Deckkraft {g} %".format(
-                    v=APP_VERSION, fr=("AN" if show_frame else "AUS"), bd=backdrop, g=gain)
-                zeile2 = "{d} Overlay(s) als eigene Tafel (Pose je Overlay), Zoom {z}x, Bild #{f}, {w}x{h}, Schreiben {pub}".format(
-                    d=drawn, z=("%.1f" % z), f=getattr(b, "_frame", 0), w=cw, h=ch,
-                    pub=("OK" if getattr(b, "_pub_ok", True) else "FEHLER"))
-                boxw = max(int(fm.horizontalAdvance(zeile1)), int(fm.horizontalAdvance(zeile2))) + 28
-                lh = int(fm.height())
-                p.fillRect(24, 24, boxw, lh * 2 + 18, QColor(0, 0, 0, 180))
-                p.setPen(QColor(255, 255, 255, 235))
-                ty = 24 + 9 + int(fm.ascent())
-                p.drawText(38, ty, zeile1)
-                p.drawText(38, ty + lh, zeile2)
-            if sel is not None:
-                p.setPen(QColor(0, 229, 255, 240))
-                # 0.4.2.5: Hinweistext auf der Tafel auf die Strg+Alt-Belegung
-                # umgestellt (Spiel belegt die Nackttasten fuer die Kamera).
-                p.drawText(24, ch - 24, "Anordnen: " + self.vr_arrange_label(sel)
-                           + "  (Strg+Alt+Pfeile = verschieben (Shift = fein), Strg+Alt+Plus/Minus = Groesse, Strg+Alt+Ü = näher, Strg+Alt+Ä = weiter weg, Strg+Alt+Ö/Raute = vertikal kippen, Strg+Alt+Komma/Punkt = horizontal kippen, Strg+Alt+Leertaste = naechstes)")
-            p.end()
-            ptr = canvas.constBits()
-            bpl = canvas.bytesPerLine()
-            if bpl == cw * 4:
-                px = bytes(ptr)[:cw * ch * 4]
-            else:
-                px = b"".join(bytes(ptr[y * bpl:(y + 1) * bpl]) for y in range(ch))
-            slots.append({"w": cw, "h": ch, "pixels": px,
-                          "quadW": boardW, "quadH": boardH,
-                          "posX": 0.0, "posY": boardY, "posZ": boardZ,
-                          "pitch": 0.0, "yaw": 0.0})
-        # 0.4.1.1: Ohne Tafeln nur EINMAL veroeffentlichen (leert die VR),
-        # dann das Schreiben aussetzen - jedes publish() kopiert alle Pixel.
-        if not slots:
-            if getattr(self, "_vr_idle_pub", False):
-                return
-            self._vr_idle_pub = True
-        else:
-            self._vr_idle_pub = False
-        prev_last = getattr(b, "_last", 0.0)  # 0.4.0.4: fuer die Altersangabe
-        # 0.4.2.0-Fix: Auch Ausnahmen abfangen (nicht nur False-Rueckgabe).
-        # 0.4.1.1 starb der Spiegel-Tick hier STILL bei unabsicherten
-        # Roh-Daten (constBits ohne bytes()) - die VR blieb leer, ohne dass
-        # das Log etwas zeigte. Der Fehler muss sichtbar werden.
-        try:
-            published = b.publish_slots(slots, now)
-        except Exception as e:
-            published = False
-            if not getattr(self, "_vr_pub_warned", False):
-                self._vr_pub_warned = True
-                try:
-                    self.log.append(f"VR-WARNUNG: Spiegelbild konnte nicht geschrieben werden ({type(e).__name__}: {e}) - die VR bleibt leer. Bitte im Log melden.")
-                except Exception:
-                    pass
-        b._pub_ok = published  # 0.4.0.5: fuer die Diagnose-Anzeige
-        if debug:
-            try:
-                if (now - getattr(b, "_dbg_last", 0.0)) >= 5.0:
-                    b._dbg_last = now
-                    self.log.append(
-                        "VR-Spiegel: {d} Overlay(s) als eigene Tafel, {sk} uebergangen, "
-                        "Rahmen {fr}, Hintergrund {bd} %, Bild #{f}, letztes Bild vor {age:.1f} s, "
-                        "Schreiben {pub}.".format(
-                            d=drawn, sk=skipped,
-                            fr="an" if show_frame else "AUS", bd=backdrop,
-                            f=getattr(b, "_frame", 0),
-                            age=(now - prev_last),
-                            pub="OK" if published else "FEHLER"))
-                    # 0.4.0.8: Diagnose-Leinwand als PNG (Dokumente\R3E Boxengasse)
-                    try:
-                        _dbg_canvas = getattr(self, "_vr_canvas", None)
-                        if _dbg_canvas is not None:
-                            EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-                            _dbg_canvas.save(str(EXPORT_DIR / "vr_debug_canvas.png"), "PNG")
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-
-    def all_overlay_windows(self):
-        """0.4.9.1: alle Overlay-Fenster, die es aktuell gibt."""
-        out = []
-        for a in ("overlay_window",
-                  "limit_overlay_window", "brake_overlay_window",
-                  "fuel_overlay_window", "pit_overlay_window",
-                  "delta_overlay_window", "gapline_overlay_window", "damage_overlay_window",
-                  "overtake_overlay_window",
-                  "blindspot_overlay_window",
-                  "corner_name_overlay_window",
-                  "coach_strategy_window"):  # 0.5.10
-            w = getattr(self, a, None)
-            if w is not None:
-                out.append(w)
-        return out
-
-    def _sync_overlay_menu_checks(self):
-        """0.3.2.0: Haken im Overlays-Menue nachziehen - ein Haken markiert
-        jedes aktuell offene Overlay. Wird nach jedem Toggle (Menue, Hotkey,
-        Sitzungs-Wiederherstellung) aufgerufen."""
-        for attr, act in getattr(self, "_ov_toggle_acts", {}).items():
-            try:
-                w = getattr(self, attr, None)
-                # 0.4.2.0: "Nur VR"-Overlays sind am Monitor unsichtbar,
-                # gelten aber als offen (der Haken bleibt gesetzt).
-                _isopen = False
-                if w is not None:
-                    try:
-                        _isopen = w.isVisible() or vr_overlay.mode_of(
-                            vr_overlay.load_config(VR_CONFIG_PATH),
-                            type(w).__name__) == "vr"
-                    except Exception:
-                        _isopen = w.isVisible()
-                act.setChecked(_isopen)
-            except Exception:
-                pass
-        # 0.4.0.0: VR-Tafel ist kein Fenster - eigener Haken
-        _vr_act = getattr(self, "act_vr_overlay", None)
-        if _vr_act is not None:
-            _vr_act.setChecked(getattr(self, "vr_board", None) is not None)
-        # 0.4.3.3: Overlay-Sitzung sofort sichern - nach jedem Umschalten
-        # (Menue/Hotkey), nicht erst beim App-Ende. So uebersteht sie auch
-        # Absturz, Task-Manager oder den Neustart durchs Update.
-        try:
-            _save_open_overlays(self.all_overlay_windows())
-        except Exception:
-            pass
-
-    def overlay_style_path(self):
-        return str(EXPORT_DIR / "overlay_style.txt")
-
-    def load_overlay_style(self):
-        try:
-            with open(self.overlay_style_path(), "r", encoding="utf-8") as f:
-                v = f.read().strip()
-            return v if v in ("transparent", "dark", "light") else "transparent"
-        except Exception:
-            return "transparent"
-
-    def set_overlay_style(self, mode):
-        """0.4.9.1: Stil auf ALLE Overlays anwenden und merken."""
-        self.overlay_style = mode if mode in ("transparent", "dark", "light") else "transparent"
-        for w in self.all_overlay_windows():
-            try:
-                w.apply_overlay_style(self.overlay_style)
-            except Exception:
-                pass
-        try:
-            EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-            with open(self.overlay_style_path(), "w", encoding="utf-8") as f:
-                f.write(self.overlay_style)
-        except Exception:
-            pass
-        for key, act in getattr(self, "overlay_style_actions", {}).items():
-            try:
-                act.setChecked(key == self.overlay_style)
-            except Exception:
-                pass
-        self.log.append(f"Overlay-Design: {self.overlay_style}.")
-
-    def maybe_autoshow_pit_overlay(self, s):
-        """0.4.9.1: Pit-Overlay automatisch beim Einfahren zeigen und beim
-        Verlassen wieder schliessen (nur wenn es automatisch geoeffnet wurde).
-        0.4.2.4: Modus-bewusst - bei 'Nur VR' bleibt das Fenster am Monitor
-        unsichtbar (kein show(), das wuerde den Nur-VR-Modus am Monitor
-        brechen); der Spiegel zeigt die Tafel, solange _pit_auto_hidden
-        False ist. Beim Verlassen wird das Flag gesetzt, damit sie AUCH in
-        der VR verschwindet - hide() allein reicht im Nur-VR-Modus nicht,
-        weil der Spiegel versteckte Fenster dieses Modus absichtlich
-        mitnimmt."""
-        try:
-            # 0.4.4.0: Nur noch oeffnen, wenn das Auto physisch in der Box steht
-            # oder die Boxeneinfahrt faehrt. pit_state 1 (Stopp angefordert) und
-            # 4 (Ausfahrt) fuehrten bei Direktstart auf der Strecke zu einem
-            # haengenden Overlay und sind jetzt bewusst keine Ausloeser mehr.
-            in_pit = bool(getattr(s, "in_pits", False)) or int(getattr(s, "pit_state", 0) or 0) in (2, 3)
-        except Exception:
-            return
-        win = self.pit_overlay_window
-        try:
-            _mode = vr_overlay.mode_of(vr_overlay.load_config(VR_CONFIG_PATH), "PitOverlayWindow")
-        except Exception:
-            _mode = "both"
-        if in_pit:
-            if win is None:
-                win = PitOverlayWindow(); self.pit_overlay_window = win
-                win.apply_overlay_style(self.overlay_style)
-            if _mode == "vr":
-                # Nur VR: Fenster bleibt am Monitor unsichtbar; das Flag
-                # steuert die Spiegel-Anzeige, Werte laufen weiter.
-                if not getattr(win, "auto_opened", False):
-                    win.auto_opened = True
-                    win._pit_auto_hidden = False
-                    win.hide()
-                    win.update_from_main(self)
-                    self.log.append("Boxengasse erkannt \u2013 Pit-Overlay automatisch in der VR geoeffnet.")
-                elif not getattr(win, "_pit_auto_hidden", False):
-                    win.update_from_main(self)
-            elif not win.isVisible():
-                win.auto_opened = True
-                win._pit_auto_hidden = False
-                win.update_from_main(self); win.show(); win.raise_()
-                self.log.append("Boxengasse erkannt \u2013 Pit-Overlay automatisch geoeffnet.")
-        elif win is not None and getattr(win, "auto_opened", False) and (
-                win.isVisible() or (_mode == "vr" and not getattr(win, "_pit_auto_hidden", True))):
-            win.hide(); win.auto_opened = False
-            win._pit_auto_hidden = True
-            self.log.append("Boxengasse verlassen \u2013 Pit-Overlay automatisch geschlossen.")
-
-    def toggle_brake_overlay(self):
-        self._toggle_simple_overlay("brake_overlay_window", BrakeTempOverlayWindow, "Bremstemperatur-Overlay")
-
-    def toggle_fuel_overlay(self):
-        self._toggle_simple_overlay("fuel_overlay_window", FuelOverlayWindow, "Sprit-Overlay")
-    def toggle_limit_overlay(self):
-        if self.limit_overlay_window is None:
-            self.limit_overlay_window = LimitOverlayWindow()
-            try:
-                self.limit_overlay_window.apply_overlay_style(getattr(self, "overlay_style", "transparent"))  # 0.4.9.1
-            except Exception:
-                pass
-        if self.limit_overlay_window.isVisible():
-            self.limit_overlay_window.hide()
-            self.log.append("Limit-Meter ausgeblendet.")
-        else:
-            self.limit_overlay_window.update_from_main(self)
-            self.limit_overlay_window.show()
-            self.limit_overlay_window.raise_()
-            self.log.append("Limit-Meter geoeffnet. Grip-Kreis aus mLocalAccel; Doppelklick = Kalibrierung zuruecksetzen. Push eine harte Kurve/Bremsung zum Kalibrieren.")
-        self._sync_overlay_menu_checks()  # 0.3.2.0
-
-    def toggle_overlay(self):
-        if self.overlay_window is None:
-            self.overlay_window = OverlayWindow()
-            try:
-                self.overlay_window.apply_overlay_style(getattr(self, "overlay_style", "transparent"))  # 0.4.9.1
-            except Exception:
-                pass
-        self.cleanup_duplicate_overlays()
-        if self.overlay_window.isVisible():
-            self.overlay_window.hide()
-            self.log.append("Monitor-Overlay ausgeblendet.")
-        else:
-            self.cleanup_duplicate_overlays()
-            self.overlay_window.update_from_main(self)
-            self.overlay_window.show()
-            self.overlay_window.raise_()
-            self.log.append("Monitor-Overlay geöffnet. Singleton aktiv: nur ein Coach-Overlay.")
-        self._sync_overlay_menu_checks()  # 0.3.2.0
-
-    def refresh_overlay(self):
-        # 0.4.2.4: "Nur VR"-Fenster sind am Monitor versteckt und bekamen bisher
-        # KEINE Wert-Aktualisierung (Inhalt blieb stehen). Sie werden jetzt
-        # genauso versorgt - ausser der von der Boxengassen-Automatik
-        # geschlossenen Pit-Tafel (_pit_auto_hidden, siehe maybe_autoshow).
-        try:
-            _vronly_names = vr_overlay.vronly_classes(vr_overlay.load_config(VR_CONFIG_PATH))
-        except Exception:
-            _vronly_names = set()
-
-        def _ov_open(w):
-            try:
-                return (w is not None and (w.isVisible() or (
-                    type(w).__name__ in _vronly_names and not getattr(w, "_pit_auto_hidden", False))))
-            except Exception:
-                return False
-
-        if _ov_open(self.overlay_window):
-            self.overlay_window.update_from_main(self)
-        if _ov_open(self.limit_overlay_window):
-            self.limit_overlay_window.update_from_main(self)
-        for _a in ("brake_overlay_window",
-                   "pit_overlay_window", "delta_overlay_window", "gapline_overlay_window",
-                   "damage_overlay_window",
-                   "overtake_overlay_window",
-                   "blindspot_overlay_window",
-                   "coach_strategy_window"):  # 0.5.10
-            _w = getattr(self, _a, None)
-            if _ov_open(_w):
-                _w.update_from_main(self)
-        # 0.4.0.0: VR-Spiegel - Monitor 1:1 in die VR (max. 20 Hz)
-        self._vr_mirror_tick()
 
     def set_dash_card(self, key: str, value: str):
         if hasattr(self, "dash_cards") and key in self.dash_cards:
@@ -7650,14 +4215,11 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         self.snapshot(silent=False)
 
     def setup_hotkeys(self):
-        # Unter Windows nutzen wir ausschließlich den Polling-Hotkey.
-        # Sonst feuern QShortcut + GetAsyncKeyState parallel und Stream Deck kann doppelt auslösen
-        # oder Overlay-Fenster scheinbar doppelt öffnen.
-        # 0.2.5: Die Tasten kommen aus der frei belegbaren Konfiguration (hotkeys.json).
+        # Unter Windows nutzen wir ausschließlich den Polling-Hotkey, damit
+        # QShortcut + GetAsyncKeyState nicht doppelt ausloesen.
         for _attr in ("shortcut_auto_bestlap", "shortcut_record",
-                      "shortcut_snapshot", "shortcut_overlay", "shortcut_live_coach",
-                      "shortcut_brake_coach",
-                      "shortcut_corner_overlay"):
+                      "shortcut_snapshot", "shortcut_live_coach",
+                      "shortcut_brake_coach"):
             _old = getattr(self, _attr, None)
             if _old is not None:
                 try:
@@ -7668,7 +4230,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             self.shortcut_auto_bestlap = None
             self.shortcut_record = None
             self.shortcut_snapshot = None
-            self.shortcut_overlay = None
             self.shortcut_live_coach = None
             self.shortcut_brake_coach = None
             self.log.append("App-Hotkeys unter Windows deaktiviert: nutze nur Windows-Global-Polling gegen Doppeltrigger.")
@@ -7679,11 +4240,8 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             ("shortcut_record", "record", self.toggle_recording_hotkey),
             ("shortcut_record_pause", "record_pause", self.toggle_pause_recording_hotkey),
             ("shortcut_snapshot", "snapshot", self.snapshot_hotkey),
-            ("shortcut_overlay", "overlay", self.toggle_overlay_hotkey),
             ("shortcut_live_coach", "live_coach", self.toggle_live_coach_hotkey),
             ("shortcut_brake_coach", "brake_coach", self.toggle_brake_coach_hotkey),
-            ("shortcut_corner_overlay", "corner_overlay", self.toggle_corner_name_overlay),
-            ("shortcut_vr_recenter", "vr_recenter", self.vr_recenter_hotkey),
         ]
         for attr, action, handler in bindings:
             sc = QShortcut(QKeySequence(self.hotkey_config.get(action, DEFAULT_HOTKEYS[action])), self)
@@ -7734,18 +4292,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             self.status.setText("🔴 RECORDING AKTIV – " + self.hotkey_config.get("record", "F8")
                                 + " stoppt und speichert Report/CSV automatisch.")
         self._set_rec_ui(True)
-
-    def toggle_overlay_hotkey(self):
-        # F10 kann durch App-Shortcut + Windows-Polling doppelt feuern.
-        # Debounce verhindert Show+Hide im selben Tastendruck.
-        now = datetime.now().timestamp()
-        if now - getattr(self, "last_overlay_hotkey_ts", 0.0) < 1.0:
-            self.log.append("F10 ignoriert: Tastendruck-Doppelung verhindert.")
-            return
-        self.last_overlay_hotkey_ts = now
-        self.cleanup_duplicate_overlays()
-        self.toggle_overlay()
-
 
 
     def toggle_live_coach_hotkey(self):
@@ -7813,39 +4359,18 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             return False
 
     def poll_windows_hotkeys(self):
-        # 0.5.11.2: Im Anordnen-Modus schneller pollen (25 ms statt 60 ms) -
-        # kurze Tastendriffe gingen sonst zwischen zwei Polls verloren
-        # ("Tasten reagieren teils gar nicht").
-        try:
-            _t = getattr(self, "global_hotkey_timer", None)
-            if _t is not None:
-                _want = 25 if getattr(self, "_vr_arrange", False) else 60
-                if _t.interval() != _want:
-                    _t.setInterval(_want)
-        except Exception:
-            pass
-        # 0.2.5: Tasten kommen aus der frei belegbaren Hotkey-Konfiguration.
-        # VK codes: F1=0x70..F24=0x87, 0=0x30..9=0x39 (siehe hotkey_vk()).
+        # Tasten kommen aus der frei belegbaren Hotkey-Konfiguration.
         handlers = {
             "auto_bestlap": self.toggle_auto_bestlap_hotkey,
             "record": self.toggle_recording_hotkey,
             "record_pause": self.toggle_pause_recording_hotkey,
             "snapshot": self.snapshot_hotkey,
-            "overlay": self.toggle_overlay_hotkey,
             "live_coach": self.toggle_live_coach_hotkey,
             "brake_coach": self.toggle_brake_coach_hotkey,
-            "corner_overlay": self.toggle_corner_name_overlay,
-            "vr_arrange": self.toggle_vr_arrange,
-            "vr_recenter": self.vr_recenter_hotkey,
         }
-        # 0.4.2.2: Strg+Alt+Ziffer reserviert fuer die VR-Overlay-Auswahl -
-        # Ziffern-Aktionen feuern dann nicht doppelt.
-        _sel_mod = self._vk_down(0x11) and self._vk_down(0x12)  # VK_CONTROL + VK_MENU
         for action, key in self.hotkey_config.items():
             vk = hotkey_vk(key)
             if vk is None:
-                continue
-            if _sel_mod and str(key).isdigit():
                 continue
             down = self._vk_down(vk)
             was_down = self.global_hotkey_state.get(key, False)
@@ -7854,84 +4379,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
                 if handler is not None:
                     handler()
             self.global_hotkey_state[key] = down
-        # 0.4.2.2: Strg+Alt+1..9 = Overlay N im Anordnen-Modus auswaehlen
-        if _sel_mod:
-            for idx in range(1, 10):
-                vk = 0x30 + idx  # VK_1..VK_9
-                down = self._vk_down(vk)
-                was_down = self.global_hotkey_state.get("vr_sel_%d" % idx, False)
-                if down and not was_down:
-                    self.vr_arrange_select(idx - 1)
-                self.global_hotkey_state["vr_sel_%d" % idx] = down
-        else:
-            for idx in range(1, 10):
-                self.global_hotkey_state["vr_sel_%d" % idx] = False
-        # 0.4.1.0: Tasten des Anordnen-Modus - nur solange der Modus aktiv
-        # ist (Pfeile, Plus/Minus, Leertaste; Shift = Feinschritt).
-        if getattr(self, "_vr_arrange", False):
-            # 0.4.2.3: Alle Justage-Tasten NUR mit gehaltenem Strg+Alt auswerten -
-            # RaceRoom belegt die Nackttasten (Pfeile, Bild auf/ab, Pos1/Ende,
-            # Komma/Punkt, Einfg/Entf, Leertaste) fest fuer die Kamerasteuerung.
-            # 0.4.2.7: Groesse und vertikale Kippung liegen jetzt auf
-            # Strg+Alt+Plus/Minus bzw. Strg+Alt+Oe/Raute (deutsche Tastatur).
-            # Strg+Alt-Kombinationen laesst das Spiel unberuehrt.
-            if not _sel_mod:
-                for key, vk, handler in (
-                    ("arr_left", 0x25, None), ("arr_right", 0x27, None),
-                    ("arr_up", 0x26, None), ("arr_down", 0x28, None),
-                    ("arr_grow", 0xBB, None), ("arr_shrink", 0xBD, None),
-                    ("arr_next", 0x20, None), ("arr_near", 0xBA, None),
-                    ("arr_far", 0xDE, None), ("arr_pitchup", 0xC0, None),
-                    ("arr_pitchdown", 0xBF, None), ("arr_yawleft", 0xBC, None),
-                    ("arr_yawright", 0xBE, None),
-                ):
-                    self.global_hotkey_state[key] = False
-                return
-            step = 8 if self._vk_down(0x10) else 32  # VK_SHIFT
-            for key, vk, handler in (
-                ("arr_left", 0x25, lambda: self.vr_arrange_move(-step, 0)),
-                ("arr_right", 0x27, lambda: self.vr_arrange_move(step, 0)),
-                ("arr_up", 0x26, lambda: self.vr_arrange_move(0, -step)),
-                ("arr_down", 0x28, lambda: self.vr_arrange_move(0, step)),
-                # 0.4.2.7: Groesse auf Strg+Alt+Plus (0xBB) / Strg+Alt+Minus (0xBD)
-                # umgezogen (deutsche Tastatur, Marcel-Wunsch; vorher Bild auf/ab).
-                ("arr_grow", 0xBB, lambda: self.vr_arrange_scale(0.1)),
-                ("arr_shrink", 0xBD, lambda: self.vr_arrange_scale(-0.1)),
-                ("arr_next", 0x20, self.vr_arrange_next),
-                # 0.4.2.6: Abstand auf Strg+Alt+Ue (0xBA) / Strg+Alt+Ae (0xDE)
-                # umgezogen (deutsche Tastatur, Marcel-Wunsch; vorher Einfg/Entf).
-                ("arr_near", 0xBA, lambda: self.vr_arrange_depth(0.1)),
-                ("arr_far", 0xDE, lambda: self.vr_arrange_depth(-0.1)),
-                # 0.4.2.0: Kippung (wie OpenKneeboard), 5-Grad-Schritte
-                # 0.4.2.7: Kippen vertikal auf Strg+Alt+Oe (0xC0) / Strg+Alt+Raute (0xBF)
-                # umgezogen (deutsche Tastatur, Marcel-Wunsch; vorher Pos1/Ende).
-                ("arr_pitchup", 0xC0, lambda: self.vr_arrange_tilt(5.0, 0.0)),
-                ("arr_pitchdown", 0xBF, lambda: self.vr_arrange_tilt(-5.0, 0.0)),
-                ("arr_yawleft", 0xBC, lambda: self.vr_arrange_tilt(0.0, -5.0)),
-                ("arr_yawright", 0xBE, lambda: self.vr_arrange_tilt(0.0, 5.0)),
-            ):
-                # 0.5.11.2: Halten = wiederholen (Anfangsverzoegerung 350 ms,
-                # danach alle 70 ms). Taste gedrueckt halten bewegt jetzt
-                # kontinuierlich; kurze Taps gehen dank 25-ms-Poll nicht verloren.
-                down = self._vk_down(vk)
-                hold = self.__dict__.setdefault("_vr_arrange_hold", {})
-                st = hold.get(key)
-                now_s = time.time()
-                fire = False
-                if down:
-                    if st is None or not st[0]:
-                        fire = True
-                        hold[key] = (now_s, now_s)
-                    elif key != "arr_next" and now_s - st[0] >= 0.35 and now_s - st[1] >= 0.07:
-                        # arr_next (Leertaste) NICHT wiederholen: gehaltene
-                        # Leertaste wuerde sonst durch alle Overlays springen.
-                        fire = True
-                        hold[key] = (st[0], now_s)
-                else:
-                    hold.pop(key, None)
-                if fire:
-                    handler()
-                self.global_hotkey_state[key] = down
 
     def open_beta_feedback(self):
         """0.2.33: Beta-Tester-Formular fuer Bugs und Aenderungswuensche.
@@ -8422,9 +4869,8 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         return True
 
     def live_tick(self):
-        """Live-Abfrage für Overlay, unabhängig vom Recording.
-        Liest RaceRoom_Data, schreibt aber keine Export-/Recording-Samples.
-        Dadurch funktionieren Speed/Gang/Live-Delta auch ohne Recording.
+        """Live-Telemetrie unabhaengig vom Recording abfragen.
+        Liest RaceRoom_Data und versorgt Dashboard, Coaches und Modelle.
         """
         try:
             s = self.reader.read_sample()
@@ -8489,64 +4935,15 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
                         self._auto_session_count = 0
         except Exception as _e:
             self.log.append(f"Auto-Aufnahme-Fehler (ignoriert, bitte melden): {type(_e).__name__}: {_e}")
-        try:
-            set_tire_temp_window(s.tire_temp_cold_c, s.tire_temp_opt_c, s.tire_temp_hot_c)
-        except Exception:
-            pass
         self.write_live_log_row(s)  # 0.5.9.26
         self.update_live_lap_buffer(s)
-        self.update_corner_name_overlay()  # 0.2.37: Kurven-Namen-Overlay live aktualisieren
         # 0.2.0: Live-Delta baut Segmente aus der laufenden Runde - ca. 3 Hz reichen voellig.
         self._delta_tick = getattr(self, "_delta_tick", 0) + 1
         if self._delta_tick % 3 == 0:
             self.compute_live_reference_delta()
-        # 0.5.9.15/17: CPU/GPU-Entlastung. Bis zu 13 Overlay-Fenster sind einzeln
-        # WA_TranslucentBackground + WindowStaysOnTopHint -> jedes .update() hier
-        # zwingt Windows/DWM, alle sichtbaren davon neu zu kompositieren. Waehrend
-        # aktiv gefahren wird bleibt das bei vollen 10 Hz (kein Verhaltensunterschied
-        # im Cockpit/auf der Strecke). Steht das Auto (Menue/Stand/Box, auch mit
-        # laufendem Motor) aendern sich die angezeigten Werte kaum -> dort reicht
-        # 2 Hz, das reduziert die DWM-Kompositierlast dort um 80% und entlastet
-        # spuerbar auch das eigene Menue. Rein additiv: refresh_overlay()/
-        # paintEvent-Logik unveraendert.
-        self._overlay_tick_n = getattr(self, "_overlay_tick_n", 0) + 1
-        try:
-            # 0.5.9.17: eigene, lockere Erkennung nur fuers Overlay-Throttling statt
-            # is_hard_garage_sample (die ist fuer die Rundenanalyse gedacht und verlangt
-            # zusaetzlich RPM<500 -> in Box/Garage mit laufendem Motor (Standgas oft
-            # 800-1200 RPM) griff die Drosselung deshalb NICHT, PitBoss blieb dort bei
-            # vollen 10 Hz. Hier zaehlt nur: bewegt sich das Auto ueberhaupt.
-            _driving = not (bool(getattr(s, "in_pits", False))
-                             or float(getattr(s, "speed_kmh", 0.0) or 0.0) < 2.0)
-        except Exception:
-            _driving = True
-        _do_refresh = _driving
-        if not _driving and self._overlay_tick_n % 5 == 0:
-            # 0.5.9.18: Dirty-Check. Bisher wurde im Stand/Box trotz Drosselung noch
-            # JEDE 5. Tick (2 Hz) blind neu gezeichnet, auch wenn sich an der Telemetrie
-            # ueberhaupt nichts geaendert hat (Marcel: "durchgehend etwas ruckelig, kein
-            # klares Muster"). Fingerprint = alle Sample-Felder AUSSER timestamp (der
-            # aendert sich immer und wuerde die Erkennung sonst nutzlos machen). Nur bei
-            # tatsaechlicher Aenderung neu zeichnen. Zwangs-Refresh alle 5s als Netz fuer
-            # Anzeigen, die NICHT direkt am Sample haengen (Wetter-Trend-Modell, REST-
-            # Verschleiss/Setup alle 12s im Hintergrund-Thread, Schadenmodell) -> die
-            # koennen sich aendern, ohne dass sich das Sample selbst aendert.
-            try:
-                fp = _dc_astuple(s)[1:] if s is not None else None
-            except Exception:
-                fp = None
-            self._idle_refresh_n = getattr(self, "_idle_refresh_n", 0) + 1
-            changed = fp != getattr(self, "_last_overlay_fp", "unset")
-            forced = (self._idle_refresh_n % 10 == 0)  # 10 x 500ms = alle 5s
-            if changed or forced or fp is None:
-                self._last_overlay_fp = fp
-                _do_refresh = True
-        if _do_refresh:
-            self.refresh_overlay()
         self.live_coach.maybe_speak_on_straight(s)
         self.brake_coach.update(s)
         self.update_sector_times(s)  # 0.4.9.0
-        self.maybe_autoshow_pit_overlay(s)  # 0.4.9.1
         self.brake_model.update(s)  # 0.4.9.2
         self.damage_model.update(s)  # 0.4.9.4
         self.update_brake_status()  # 0.4.9.4
@@ -8585,7 +4982,7 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
 
     def consider_live_completed_lap_as_reference(self, rows: List[Sample], lap_number: Optional[int]):
         """Während Recording/Live: abgeschlossene saubere Runde als temporäre Live-Referenz nutzen.
-        Dadurch zeigt das Minimal-Overlay Delta/Coach schon während der nächsten Runde, ohne Stop.
+        Dadurch zeigen Live-Delta und Coach Werte schon während der nächsten Runde, ohne Stop.
         """
         if not rows or lap_number is None or len(rows) < 80:
             return
@@ -10405,7 +6802,7 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
             "",
             "Quelle: RaceRoom Shared Memory ($R3E, Struktur nach Sector3 r3e.h v3.5).",
             "SimHub wird nicht benötigt. Trackmap basiert auf pos_x/pos_z, Segmentierung auf lap_dist_m.",
-            "Clean-Lap-Filter: Standphase/Pit/Outlap werden entfernt. Reifen-/Brems-/Schaden-Overlays, Referenzrunden, Input-Coach, Limit-Coach und Fahrer-/Hardwareprofile nutzen die RaceRoom-Telemetrie.",
+            "Clean-Lap-Filter: Standphase/Pit/Outlap werden entfernt. Reifen-, Brems- und Schadenmodelle, Referenzrunden, Input-Coach, Limit-Coach und Fahrer-/Hardwareprofile nutzen die RaceRoom-Telemetrie.",
             f"Gewähltes Setup: {self.selected_setup_label()}",
             f"Externe Referenz: {self.external_reference_label() if self.external_reference else 'nicht geladen'}",
             f"Auto-Bestlap-Export: {'AN' if self.auto_bestlap_export_enabled else 'AUS'} | Live-Puffer: {'AN' if self.auto_bestlap_live_mode else 'AUS'}" + (f" | Lap {self.auto_bestlap_lap_number} | {fmt_lap_time(self.auto_bestlap_time_s)} | {self.auto_bestlap_export_path}" if self.auto_bestlap_export_path else ""),
@@ -10561,13 +6958,10 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
         else:
             QMessageBox.warning(self, "CSV speichern", f"CSV konnte nicht gespeichert werden. Siehe Log. Ziel: {default}")
 
-    def closeEvent(self, event):  # 0.5.9.26: Live-Log beim Beenden sauber schliessen
-        # 0.2.29: Laeuft noch eine Aufzeichnung, sie VOR dem eigentlichen
-        # Schliessen stoppen - stop_recording() macht den kompletten Auto-Save
-        # (Report + CSV + Referenz). Vorher geschah hier nichts: PitBoss mit
-        # aktiver Aufnahme zugemacht = alle Samples verloren, kein Report.
+    def closeEvent(self, event):  # Live-Log beim Beenden sauber schliessen
+        # Eine laufende Aufzeichnung vor dem Schliessen stoppen und speichern.
         try:
-            self._app_closing = True  # 0.2.30: Feedback-Dialog beim Schliessen unterdruecken
+            self._app_closing = True
             if getattr(self, "recording", False):
                 self.log.append("App wird geschlossen - laufende Aufnahme wird automatisch gestoppt und gespeichert.")
                 self.stop_recording()
@@ -10578,42 +6972,6 @@ $all | Where-Object { $_.Name -or $_.DeviceID } | ConvertTo-Json -Depth 3
                 pass
         if getattr(self, "live_log_enabled", False):
             self.stop_live_log()
-        # 0.3.1.0: Overlay-Sitzung sichern - welche Overlays offen sind und wo
-        # sie stehen (Groesse/Skalierung/Deckkraft werden bereits laufend in
-        # overlay_sizes.json gemerkt, siehe _remember_overlay_size/_state).
-        try:
-            _save_open_overlays(self.all_overlay_windows())
-        except Exception:
-            pass
-        # 0.2.19: Alle Overlay-Fenster schliessen. Die Overlays sind rahmenlose
-        # Qt.Window-Fenster ohne Parent - sie hielten den Prozess am Leben und
-        # das Reifen-Overlay blieb nach dem Beenden des Hauptfensters stehen
-        # und liess sich nicht mehr schliessen.
-        for w in self.all_overlay_windows():
-            try:
-                w.close()
-                w.deleteLater()
-            except Exception:
-                pass
-        # 0.4.0.0: VR-Shared-Memory freigeben (ohne PitBoss zeigt der Layer
-        # im Spiel wieder sein Testmuster mit wanderndem Balken).
-        try:
-            if self.vr_board is not None:
-                self.vr_board.stop()
-                self.vr_board = None
-        except Exception:
-            pass
-        # Sicherheitsnetz: auch Overlays auswaendiger Referenzen (Duplikate) schliessen
-        try:
-            for w in QApplication.topLevelWidgets():
-                if isinstance(w, OverlayWindow):
-                    try:
-                        w.close()
-                        w.deleteLater()
-                    except Exception:
-                        pass
-        except Exception:
-            pass
         super().closeEvent(event)
 
 
@@ -10639,18 +6997,5 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
