@@ -18,6 +18,9 @@ CAR_WINDOWS = [
     ("porsche cup", (60, 95)), ("m235i", (55, 90)),
     ("clio", (40, 95)), ("mx-5", (45, 95)), ("mx5", (45, 95)),
     ("golf", (45, 95)), ("civic", (45, 95)), ("cooper", (45, 95)),
+    # 0.4.1: STCC/STW/Super Touring/Laguna — eigene Fenster statt Fallback 75-100
+    ("super touring", (60, 95)), ("stcc", (60, 95)), ("stw", (60, 95)),
+    ("laguna", (60, 95)),
 ]
 FWD_HINTS = ["clio", "mx-5", "mx5", "golf", "civic", "cooper", "mini", "124"]
 
@@ -75,17 +78,35 @@ CAR_ADJUSTABLE = {
 
 # Klassen-Eintraege: None = alles einstellbar (keine Einschraenkung).
 CLASS_ADJUSTABLE = [
-    # 0.3.2.0: Super Touring (STW, z. B. Katsura ST2000, Class-ID 1710) hat
-    # laut Setup-Screenshots KEINEN Elektronik-Reiter (kein TC/ABS), aber
-    # einen Heckfluegel — Basis-Felder + Heckfluegel statt pauschal None.
+    # 0.3.2.0 / 0.4.1: Super Touring (STW, z. B. Katsura ST2000, Class-ID 1710):
+    # KEIN Elektronik-Reiter (kein TC/ABS) UND laut Marcel KEIN verstellbarer
+    # Heckflügel — nur Basis-Fahrwerk.
     ("super touring", {
         "arb_front", "arb_rear", "brake_bias",
         "camber_front", "camber_rear",
         "pressure_front", "pressure_rear",
         "ride_height_front", "ride_height_rear",
-        "wing_rear",
     }),
-    ("stcc", None),
+    # 0.4.1: Renault Laguna STCC/STW — Heckflügel NICHT verstellbar (Marcels Feedback)
+    "laguna": {
+        "arb_front", "arb_rear", "brake_bias",
+        "camber_front", "camber_rear",
+        "pressure_front", "pressure_rear",
+        "ride_height_front", "ride_height_rear",
+    },
+    # 0.4.1: STCC (z. B. Renault Laguna) hat KEINEN verstellbaren Heckflügel
+    ("stcc", {
+        "arb_front", "arb_rear", "brake_bias",
+        "camber_front", "camber_rear",
+        "pressure_front", "pressure_rear",
+        "ride_height_front", "ride_height_rear",
+    }),
+    ("stw", {
+        "arb_front", "arb_rear", "brake_bias",
+        "camber_front", "camber_rear",
+        "pressure_front", "pressure_rear",
+        "ride_height_front", "ride_height_rear",
+    }),
     ("gt3", {
         "arb_front", "arb_rear", "camber_front", "camber_rear",
         "pressure_front", "pressure_rear", "brake_bias",
@@ -195,16 +216,16 @@ def vehicle_class_name(class_id):
     return ""
 
 
-def kpa_for_deviation(dev_c, step=5.0, lo=10.0, hi=40.0):
+def kpa_for_deviation(dev_c, step=5.0, lo=5.0, hi=15.0):
     """kPa-Aenderung fuer eine Temperaturabweichung in Grad Celsius.
 
-    Faustregel: ~0.55 Grad Celsius pro kPa. Gerundet auf step-kPa-Schritte,
-    geklemmt auf lo..hi — kein fixer +/-10-kPa-Schritt mehr, egal wie weit
-    der Reifen ausserhalb des Zielfensters liegt.
+    0.4.1 konservativ: ~0.25 Grad Celsius pro kPa (R3E reagiert schwaecher
+    als die alte 0.55-Faustregel), geklemmt auf 5..15 kPa, gerundet auf
+    5-kPa-Schritte. Marcel: alte Werte waren "zu 99 % zu hoch".
     """
     if dev_c is None or dev_c <= 0.0:
         return int(lo)
-    kpa = max(lo, min(hi, dev_c / 0.55))
+    kpa = max(lo, min(hi, dev_c * 0.25))
     return int(round(kpa / step) * step)
 
 
@@ -220,15 +241,15 @@ def bias_pct_for_disc_spread(spread_c, lockups=0, lo=2.0, hi=6.0):
     return round(min(hi, pct))
 
 
-def kpa_for_axle_spread(spread_c, step=5.0, lo=10.0, hi=20.0):
+def kpa_for_axle_spread(spread_c, step=5.0, lo=5.0, hi=10.0):
     """kPa-Aenderung fuer eine Achs-Temperatur-Spreizung (Balance).
 
-    Druck ist das sekundaere Hebel (Stabi zuerst), deshalb haertere
-    Klemmung: 10 kPa Grundschritt, max 20 kPa, ~1 Grad Spreizung pro kPa.
+    0.4.1 konservativ: Druck ist das sekundaere Hebel (Stabi zuerst),
+    5 kPa Grundschritt, max 10 kPa, ~0.5 Grad Spreizung pro kPa.
     """
     if spread_c is None or spread_c <= 0.0:
         return int(lo)
-    kpa = max(lo, min(hi, spread_c))
+    kpa = max(lo, min(hi, spread_c * 0.5))
     return int(round(kpa / step) * step)
 
 
@@ -332,7 +353,7 @@ def rule_tyre_temps(session, ctx):
         _advice = ([{"de": "Bei Fronttrieblern normal — keine Setup-Änderung nötig.",
                      "en": "Normal for front-wheel drive — no setup change needed."}]
                    if fwd else
-                   [{"de": "Stabi vorne eine Stufe weicher und/oder Bremsbalance 1–2 % nach hinten (R3E-Menü: Fahrwerk/Bremsen).",
+                   [{"de": "Stabi vorne eine Stufe weicher und/oder Bremsbalance 1–2 % nach hinten verschieben (R3E-Menü: Fahrwerk/Bremsen).",
                      "en": "Soften the front anti-roll bar one step and/or move brake balance 1–2 % rearward (R3E menu: Suspension/Brakes)."},
                     {"de": f"Reifendruck vorne um {_kpa} kPa senken.",
                      "en": f"Lower front tyre pressure by {_kpa} kPa."}])
@@ -470,54 +491,38 @@ def rule_handling(session, ctx):
 
 
 def rule_brakes(session, ctx):
+    """Bremsbalance-Check auf Lockup-Basis.
+
+    0.4.1: brake_temp-Scheibentemperaturen sind in R3E KEIN zuverlaessiger
+    Indikator fuer die Bremsbalance (blockierende Reifen leisten weniger
+    Scheiben-Reibung -> Scheiben werden nicht waermer). Nur erkannte Lockups
+    (brake > 0.9 + g_long < -0.9 bei Speed) feuern ein Finding; Richtung
+    (vorne/hinten) ist aus den Daten nicht ableitbar, deshalb schrittweiser
+    Hinweis ohne feste Prozentzahl.
+    """
     out = []
-    if not session.has("brake") or not all(session.has(f"brake_temp_{c}") for c in CORNERS):
+    if not session.has("brake"):
         return out
     speed = session.col("speed")
     brake = session.col("brake")
     g_long = session.col("g_long")
     n = len(brake)
-    mask = []
     lockups = 0
     for i in range(n):
         s = speed[i] if i < len(speed) and speed[i] is not None else ctx.min_speed
-        b = brake[i] is not None and brake[i] > 0.5 and s >= ctx.min_speed
-        mask.append(b)
         if (brake[i] is not None and brake[i] > 0.9 and s >= ctx.min_speed
                 and i < len(g_long) and g_long[i] is not None and g_long[i] < -0.9):
             lockups += 1
-    tf = {c: _avg(session.col(f"brake_temp_{c}"), mask) for c in CORNERS}
-    if any(v is None for v in tf.values()):
+    if lockups < 10:
         return out
-    front = (tf["fl"] + tf["fr"]) / 2
-    rear = (tf["rl"] + tf["rr"]) / 2
-    diff = front - rear
-    if diff > 60 or (diff > 30 and lockups > 5):
-        sev = "high" if lockups > 5 else "medium"
-        _pct = bias_pct_for_disc_spread(diff, lockups)
-        out.append(Finding(
-            "brake_balance", "brakes", sev,
-            {"de": f"Bremsbalance zu weit vorne (vorn {front:.0f} °C, hinten {rear:.0f} °C" + (f", {lockups} mutmaßliche Blockierer" if lockups else "") + ").",
-             "en": f"Brake balance too far forward (front {front:.0f} °C, rear {rear:.0f} °C" + (f", {lockups} suspected lock-ups" if lockups else "") + ")."},
-            [{"de": f"Bremsbalance {_pct} % nach hinten verschieben (R3E-Menü: Bremsen).",
-              "en": f"Move brake balance {_pct} % rearward (R3E menu: Brakes)."},
-             {"de": "Bremsdruck vorn reduzieren, falls verstellbar.",
-              "en": "Reduce front brake pressure if adjustable."}],
-            data={"direction": "too_front", "front": round(front, 1), "rear": round(rear, 1),
-                  "lockups": lockups, "bias_pct": _pct}))
-    elif rear - front > 60:
-        _pct = bias_pct_for_disc_spread(rear - front, lockups)
-        out.append(Finding(
-            "brake_balance", "brakes", "medium",
-            {"de": f"Bremsbalance zu weit hinten (hinten {rear:.0f} °C, vorn {front:.0f} °C) — lange Bremswege, Instabilität.",
-             "en": f"Brake balance too far rearward (rear {rear:.0f} °C, front {front:.0f} °C) — long stopping distances, instability."},
-            [{"de": f"Bremsbalance {_pct} % nach vorne verschieben (R3E-Menü: Bremsen).",
-              "en": f"Move brake balance {_pct} % forward (R3E menu: Brakes)."}],
-            data={"direction": "too_rear", "front": round(front, 1), "rear": round(rear, 1),
-                  "lockups": lockups, "bias_pct": _pct}))
+    out.append(Finding(
+        "brake_lockups", "brakes", "medium",
+        {"de": f"Häufiges Blockieren erkannt ({lockups} Lockups) — Bremsbalance nicht optimal verteilt.",
+         "en": f"Frequent wheel lock-up detected ({lockups} lock-ups) — brake balance not optimally distributed."},
+        [{"de": "Bremsbalance schrittweise um 1–2 % nach hinten verschieben, falls die Vorderräder blockieren; umgekehrt bei Heck-Blockieren (R3E-Menü: Bremsen).",
+          "en": "Move brake balance 1–2 % rearward step by step if the front wheels lock; forward if the rears lock (R3E menu: Brakes)."}],
+        data={"lockups": lockups}))
     return out
-
-
 def rule_ride_height(session, ctx):
     out = []
     cols = {c: session.col(f"susp_travel_{c}") for c in CORNERS if session.has(f"susp_travel_{c}")}
