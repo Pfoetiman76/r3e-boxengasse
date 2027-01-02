@@ -140,6 +140,8 @@ def adjustable_fields(vehicle, vehicle_class=""):
     Namen enthalten (Legacy, alte Logs) -> universeller Fallback
     (Basis-Fahrwerk: Stabi, Bremsbalance, Bodenfreiheit, Sturz, Reifendruck).
     None = keine Einschraenkung (alles einstellbar).
+    0.4.2: Pro-Rad-Felder (pressure_fl etc.) werden via norm_field()
+    auf ihr Achs-Feld geprueft — siehe advice.build_advice.
     """
     v = (vehicle or "").lower()
     vc = (vehicle_class or "").lower()
@@ -251,6 +253,22 @@ def kpa_for_axle_spread(spread_c, step=5.0, lo=5.0, hi=10.0):
         return int(lo)
     kpa = max(lo, min(hi, spread_c * 0.5))
     return int(round(kpa / step) * step)
+
+
+def norm_field(f):
+    """0.4.2: Pro-Rad-Felder auf ihr Achs-Feld normalisieren.
+
+    R3E stellt einzelne Räder ein (pressure_fl etc.) — die Whitelist
+    in adjustable_fields bleibt achsweise (pressure_front), norm_field
+    mappt Rad->Achse für die Prüfung.
+    """
+    if not f:
+        return f
+    for axle in ("front", "rear"):
+        for rad in ("fl", "fr") if axle == "front" else ("rl", "rr"):
+            if f.endswith("_" + rad):
+                return f[:-(len(rad) + 1)] + "_" + axle
+    return f
 
 
 def is_fwd(vehicle):
@@ -375,15 +393,21 @@ def rule_tyre_temps(session, ctx):
               "en": f"Lower rear tyre pressure by {_kpa} kPa."}],
             data={"direction": "rear_hot", "front": round(front, 1), "rear": round(rear, 1), "kpa": _kpa}))
     if abs(left - right) > max(4.0, overall * 0.06):
-        hot_de = "links" if left > right else "rechts"
-        hot_en = "left" if left > right else "right"
+        hot = "left" if left > right else "right"
+        cold = "right" if hot == "left" else "left"
+        hot_de = "links" if hot == "left" else "rechts"
+        cold_de = "rechts" if hot == "left" else "links"
+        hot_en = hot
+        cold_en = cold
+        diff = abs(left - right)
+        _kpa = kpa_for_deviation(diff)
         out.append(Finding(
             "tyre_temp_side", "tyres", "low",
-            {"de": f"Reifentemperatur links/rechts ungleich ({left:.1f} °C vs. {right:.1f} °C) — Strecke belastet eine Seite stärker.",
-             "en": f"Left/right tyre temp imbalance ({left:.1f} °C vs. {right:.1f} °C) — the track loads one side more."},
-            [{"de": "Streckengeometrie (Kurvenrichtungen) — Hinweis, keine Setup-Änderung nötig.",
-              "en": "Track geometry (corner directions) — informational, no setup change needed."}],
-            data={"hotter": "left" if left > right else "right",
+            {"de": f"Reifentemperatur links/rechts ungleich ({left:.1f} °C vs. {right:.1f} °C) — {hot_de} Seite läuft {diff:.1f} °C heißer.",
+             "en": f"Left/right tyre temp imbalance ({left:.1f} °C vs. {right:.1f} °C) — {hot_en} side runs {diff:.1f} °C hotter."},
+            [{"de": f"Reifendruck {hot_de} ({'VL+HL' if hot=='left' else 'VR+HR'}) um {_kpa} kPa senken, {cold_de} ({'VR+HR' if hot=='left' else 'VL+HL'}) um {_kpa} kPa erhöhen — Schere ausgleichen.",
+              "en": f"Lower {hot_en} tyre pressure ({'FL+RL' if hot=='left' else 'FR+RR'}) by {_kpa} kPa, raise {cold_en} by {_kpa} kPa — even out the split."}],
+            data={"hotter": hot, "colder": cold, "kpa": _kpa,
                   "left": round(left, 1), "right": round(right, 1)}))
     # 1.1.0.1: Temperaturfenster je Achse, nur über die letzten 30 % der
     # Session. Der frühere Gesamt-Ø über die ganze Session verfälschte das
