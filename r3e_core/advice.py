@@ -22,7 +22,7 @@ Qt-frei, reine Python-Standardbibliothek — dieselben Regeln wie
 parser/rules/store (R3E-Datenkonzept).
 """
 
-from .rules import adjustable_fields, is_fwd
+from .rules import adjustable_fields, is_fwd, norm_field
 from .rules import kpa_for_deviation as _kpa_for_deviation
 from .rules import kpa_for_axle_spread as _kpa_for_axle_spread
 from .rules import bias_pct_for_disc_spread as _bias_pct_for_disc_spread
@@ -49,6 +49,11 @@ LABELS = {
     "brake_bias": {"de": "Bremsbalance", "en": "Brake bias"},
     "pressure_front": {"de": "Reifendruck vorne", "en": "Front tyre pressure"},
     "pressure_rear": {"de": "Reifendruck hinten", "en": "Rear tyre pressure"},
+    # 0.4.2: R3E stellt einzelne Räder ein — pro-Rad-Druckfelder
+    "pressure_fl": {"de": "Reifendruck VL", "en": "Front-left tyre pressure"},
+    "pressure_fr": {"de": "Reifendruck VR", "en": "Front-right tyre pressure"},
+    "pressure_rl": {"de": "Reifendruck HL", "en": "Rear-left tyre pressure"},
+    "pressure_rr": {"de": "Reifendruck HR", "en": "Rear-right tyre pressure"},
     # 0.3.x Weber-Umbau ("Fahrdynamik in Perfektion"): Dämpferstufen
     # und Spur hinten (Fronttriehler-Trick) als eigene Advice-Felder.
     # R3E-blank: nur bei Autos mit freiem Fahrwerk sichtbar; der
@@ -471,15 +476,20 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None, vehicle_class
             if _given is not None and _given > 0:
                 kpa = int(_given)  # von rules vorberechnet
             out.append(_delta_advice(rule, sev, field, -(kpa / 100.0), reason_de, reason_en, tires))
-        elif rule == "tyre_temp_side":
+        elif elif rule == "tyre_temp_side":
+            # 0.4.2: pro-Rad-Advice — heiße Seite senken, kalte erhöhen
             hot = data.get("hotter", "left")
-            hot_de = "links" if hot == "left" else "rechts"
-            hot_en = "left" if hot == "left" else "right"
-            out.append(_item(rule, sev, None, None, None,
-                             {"de": f"Reifendruck auf der heißeren Seite ({hot_de}) um 10 kPa senken — "
-                                    f"die Strecke belastet diese Seite stärker.",
-                              "en": f"Lower tyre pressure on the hotter side ({hot_en}) by 10 kPa — "
-                                    f"the track loads that side more."}))
+            cold = "right" if hot == "left" else "left"
+            kpa = _num(data.get("kpa")) or 5
+            hot_rad = "fl" if hot == "left" else "fr"
+            hot_rad_rear = "rl" if hot == "left" else "rr"
+            cold_rad = "fr" if hot == "left" else "fl"
+            cold_rad_rear = "rr" if hot == "left" else "rl"
+            for f, d in ((f"pressure_{hot_rad}", -kpa), (f"pressure_{hot_rad_rear}", -kpa),
+                         (f"pressure_{cold_rad}", kpa), (f"pressure_{cold_rad_rear}", kpa)):
+                out.append(_delta_advice(rule, sev, f, float(d),
+                                         "links/rechts ungleich",
+                                         "left/right imbalance", chassis))
         elif rule == "tyre_temp_window":
             out.extend(_pressure_window_advice(rule, sev, data.get("state", "hot"), tires,
                                                data.get("axle"), data=data))
@@ -497,7 +507,8 @@ def build_advice(findings, chassis=None, tires=None, vehicle=None, vehicle_class
     allowed = adjustable_fields(vehicle, vehicle_class) if (vehicle or vehicle_class) else None
     if allowed is not None:
         out = [a for a in out
-               if not a.get("field") or a["field"] in allowed]
+               if not a.get("field") or a["field"] in allowed
+               or norm_field(a["field"]) in allowed]
 
     # 1.1.0.3: Redundanz-Filter. Band-Findings desselben Signals (z. B.
     # Untersteuern in Langsam- UND Mittelkurven) mappen auf dieselbe Änderung
