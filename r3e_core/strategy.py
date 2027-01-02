@@ -17,9 +17,8 @@ Die Engine ist Qt-frei und vollständig offline testbar.
 
 1.0.0.1: Training/Practice liefert keine Renndistanz (früher wurde die
 Practice-Restzeit zu absurden "713 Runden" hochgerechnet). NEU:
-handoff_dict() als Schnittstelle für externe Anzeigen (z. B. PitBoss
-VR-Overlay): die GUI schreibt den Schnappschuss + Empfehlung als JSON
-neben die Config.
+handoff_dict() als Schnittstelle für externe Anzeigen: die GUI schreibt
+den Schnappschuss + Empfehlung als JSON neben die Config.
 """
 
 from dataclasses import dataclass, field
@@ -202,7 +201,7 @@ def compute_strategy(s, config=None):
         tire_rec = f"mindestens {cfg['mandatory_min_tires']} Reifen wechseln"
 
     # 1.0.0.2: Motor-Aus-Hinweis — beim Stopp mit Tanken/Reifenwechsel
-    # muss der Motor aus sein (TTS/Overlay liest "announce" vor).
+    # muss der Motor aus sein (TTS liest "announce" vor).
     if refuel > 0 or change:
         reasons.append("Hinweis: Motor beim Stopp ausschalten")
 
@@ -269,10 +268,9 @@ class LiveStrategy:
 
 
 def handoff_dict(snap, result):
-    """1.0.0.1: Kompakter Dict-Export für externe Anzeigen (PitBoss
-    VR-Overlay). Die GUI ergänzt "ts" (Unix-Zeit) und schreibt das
-    als JSON neben die Config; PitBoss pollt die Datei und rendert
-    Empfehlung + Gründe auf seiner VR-Tafel."""
+    """1.0.0.1: Kompakter Dict-Export für externe Anzeigen. Die GUI ergänzt
+    "ts" (Unix-Zeit) und schreibt das als JSON neben die Config; die
+    Pitstop-Ansicht pollt die Datei und zeigt Empfehlung + Gründe an."""
     return {
         "lap": snap.get("lap"),
         "laps_total": snap.get("laps_total"),

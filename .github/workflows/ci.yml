@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "feature/**", "fix/**"]
+    branches: [main, "feature/**", "fix/**", "refactor/**"]
   pull_request:
 
 jobs:
@@ -19,6 +19,6 @@ jobs:
         shell: bash
         run: |
           python -m py_compile main.py coach_tabs.py updater.py tts.py raceroom_sm.py \
-            vr_overlay.py blindspot.py corner_db.py pitboss_history.py ai_providers.py \
+            corner_db.py pitboss_history.py ai_providers.py \
             coach_strategy.py r3e_core/*.py
           python tools/gen_assets.py

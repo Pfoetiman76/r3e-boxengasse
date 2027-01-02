@@ -2,7 +2,7 @@
 """Tests fuer den Setup-Coach-Handoff (coach_strategy.py, PitBoss 0.5.10).
 
 Lauffaehig als pytest (`pytest test_coach_strategy.py`) und direkt
-(`python test_coach_strategy.py`) - gleiche Praxis wie test_vr_overlay.py.
+(`python test_coach_strategy.py`).
 """
 
 import json
