@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "note": "drive: fwd=Frontantrieb, rwd=Hinterradantrieb, awd=Allrad. weight_kg/power_ps ca.-Werte aus R3E-Shop/bekannten Specs.",
+  "vehicles": {
+    "renault laguna super touring": {
+      "drive": "fwd",
+      "weight_kg": 1055,
+      "power_ps": 290,
+      "class": "Super Touring",
+      "class_id": 1710
+    },
+    "alpine a110 cup": {
+      "drive": "rwd",
+      "weight_kg": 1082,
+      "power_ps": 285,
+      "class": "A110 Cup",
+      "class_id": 13397
+    },
+    "mazda mx-5 cup": {
+      "drive": "rwd",
+      "weight_kg": 1050,
+      "power_ps": 184,
+      "class": "MX5 Cup",
+      "class_id": 10977
+    },
+    "mazda mx-5 cup 2019 nd2": {
+      "drive": "rwd",
+      "weight_kg": 1050,
+      "power_ps": 184,
+      "class": "MX5 Cup",
+      "class_id": 10977
+    },
+    "renault clio cup": {
+      "drive": "fwd",
+      "weight_kg": 1050,
+      "power_ps": 220,
+      "class": "Clio Cup",
+      "class_id": 14240
+    },
+    "porsche 911 gt3 cup": {
+      "drive": "rwd",
+      "weight_kg": 1250,
+      "power_ps": 510,
+      "class": "Carrera Cup 2023",
+      "class_id": 12015
+    },
+    "porsche carrera cup": {
+      "drive": "rwd",
+      "weight_kg": 1250,
+      "power_ps": 510,
+      "class": "Carrera Cup 2023",
+      "class_id": 12015
+    },
+    "mercedes-amg gt3": {
+      "drive": "rwd",
+      "weight_kg": 1300,
+      "power_ps": 550,
+      "class": "GT3"
+    },
+    "mercedes amg gt3": {
+      "drive": "rwd",
+      "weight_kg": 1300,
+      "power_ps": 550,
+      "class": "GT3"
+    },
+    "mercedes-amg gt4": {
+      "drive": "rwd",
+      "weight_kg": 1350,
+      "power_ps": 500,
+      "class": "GT4"
+    },
+    "mercedes amg gt4": {
+      "drive": "rwd",
+      "weight_kg": 1350,
+      "power_ps": 500,
+      "class": "GT4"
+    },
+    "mercedes 190e evo ii": {
+      "drive": "awd",
+      "weight_kg": 1400,
+      "power_ps": 375,
+      "class": "DTM 1992",
+      "class_id": 3499
+    },
+    "mercedes c63 dtm": {
+      "drive": "rwd",
+      "weight_kg": 1120,
+      "power_ps": 500,
+      "class": "DTM 2016"
+    },
+    "zakspeed capri": {
+      "drive": "rwd",
+      "weight_kg": 1040,
+      "power_ps": 560,
+      "class": "Gruppe 5"
+    },
+    "ford capri gruppe 5": {
+      "drive": "rwd",
+      "weight_kg": 1040,
+      "power_ps": 560,
+      "class": "Gruppe 5"
+    },
+    "katsura st2000": {
+      "drive": "rwd",
+      "weight_kg": 1100,
+      "power_ps": 300,
+      "class": "Super Touring",
+      "class_id": 14155
+    },
+    "bmw m235i racing": {
+      "drive": "rwd",
+      "weight_kg": 1450,
+      "power_ps": 326,
+      "class": "M235i Cup",
+      "class_id": 6344
+    },
+    "vw golf": {
+      "drive": "fwd",
+      "class": "Touring Cars Cup"
+    },
+    "honda civic": {
+      "drive": "fwd",
+      "class": "Touring Cars Cup"
+    },
+    "mini cooper": {
+      "drive": "fwd",
+      "class": "Touring Cars Cup"
+    }
+  }
+}

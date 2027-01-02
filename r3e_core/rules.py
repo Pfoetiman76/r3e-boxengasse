@@ -282,9 +282,40 @@ def norm_field(f):
     return f
 
 
-def is_fwd(vehicle):
-    """True fuer bekannte Fronttriebler (Front-heiss ist dort normal)."""
+def _vehicle_db():
+    """0.4.3: assets/r3e_vehicles.json — Antrieb/Gewicht/Klasse je Fahrzeug."""
+    import json as _json
+    for p in _name_map_files():
+        try:
+            rp = p.parent / "r3e_vehicles.json"
+            with open(rp, "r", encoding="utf-8") as fh:
+                d = _json.load(fh)
+            if isinstance(d, dict) and isinstance(d.get("vehicles"), dict):
+                return d["vehicles"]
+        except Exception:
+            continue
+    return {}
+
+
+def vehicle_drive(vehicle):
+    """0.4.3: 'fwd'/'rwd'/'awd' aus r3e_vehicles.json oder '' wenn unbekannt."""
     v = (vehicle or "").lower()
+    db = _vehicle_db()
+    for key, info in db.items():
+        if key in v:
+            return (info or {}).get("drive", "")
+    return ""
+
+
+def is_fwd(vehicle):
+    """True fuer Fronttriebler (Front-heiss ist dort normal).
+
+    0.4.3: erst r3e_vehicles.json (drive=fwd), dann Namens-Hints.
+    """
+    v = (vehicle or "").lower()
+    d = vehicle_drive(v)
+    if d:
+        return d == "fwd"
     return any(h in v for h in FWD_HINTS)
 
 
